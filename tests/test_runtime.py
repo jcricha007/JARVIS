@@ -16,11 +16,22 @@ class Runtime(TestCase):
     def test_demo(self):
         d = Demo()
         frame = np.zeros((360, 640, 3), dtype=np.uint8)
-        before = d.render(frame, [], "ready", 30)
-        d.move(Motion("orbit", .04, .03))
-        self.assertFalse(np.array_equal(before, d.render(frame, [], "ready", 30)))
+        before = d.render(frame, [], "zoom", 30)
+        d.move(Motion("roll", roll=15))
+        self.assertFalse(np.array_equal(before, d.render(frame, [], "zoom", 30)))
         d.reset()
-        self.assertTrue(np.array_equal(before, d.render(frame, [], "ready", 30)))
+        self.assertTrue(np.array_equal(before, d.render(frame, [], "zoom", 30)))
+
+    def test_assembly_roundtrip(self):
+        d = Demo()
+        frame = np.zeros((360, 640, 3), dtype=np.uint8)
+        def image():
+            return d.render(frame, [], "assembly", 30)
+        before = image()
+        d.move(Motion("assembly", spread=.6))
+        self.assertFalse(np.array_equal(before, image()))
+        d.move(Motion("assembly", spread=-.6))
+        self.assertTrue(np.array_equal(before, image()))
 
     def test_stream_and_disconnect(self):
         cap, output = Mock(), io.StringIO()
@@ -33,8 +44,9 @@ class Runtime(TestCase):
             self.assertEqual(main(), 1)
         cap.release.assert_called_once()
         packet, error = map(json.loads, output.getvalue().splitlines())
-        self.assertEqual(set(packet), {"v", "t", "mode", "dx", "dy", "zoom"})
-        self.assertEqual(packet["mode"], "release")
+        self.assertEqual(set(packet), {"v", "t", "mode", "dx", "dy", "zoom", "roll", "spread"})
+        self.assertEqual(packet["mode"], "idle")
+        self.assertEqual(packet["v"], 2)
         self.assertIn("disconnected", error["error"])
 
     def test_real_inference_when_installed(self):

@@ -10,7 +10,7 @@ from .gestures import Controller
 
 
 def emit(**fields):
-    print(json.dumps(dict(v=1, **fields), allow_nan=False), flush=True)
+    print(json.dumps(dict(v=2, **fields), allow_nan=False), flush=True)
 
 
 def watch_pipe():
@@ -53,7 +53,7 @@ def run(args):
                 fps = .85*fps + .15/max(.001, now-prev)
                 prev = now
                 demo.move(motion)
-                image = demo.render(frame, points, "paused" if paused else motion.mode, fps)
+                image = demo.render(frame, points, "paused" if paused else motion.mode, fps, hands)
                 cv2.imshow(name, image)
                 key = cv2.waitKey(1) & 255
                 if key in (27, ord("q")) or cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1:

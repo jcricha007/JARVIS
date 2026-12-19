@@ -30,21 +30,24 @@ def flange():
 class Demo:
     def __init__(self):
         self.faces, self.colors = map(np.array, zip(*flange()))
+        # The flange stays fixed while each fastener lifts along the shaft.
+        self.fasteners = self.colors[:, 0] == 99
         self.reset()
 
     def reset(self):
         self.yaw, self.pitch, self.zoom = -.42, .68, 1.
+        self.roll = self.exploded = 0.
         self.offset = np.array([0., 0.])
 
     def move(self, motion):
-        if motion.mode == "orbit":
-            self.yaw += 5*motion.dx
-            self.pitch -= 5*motion.dy
-        if motion.mode == "pan_zoom":
-            self.offset = np.clip(self.offset + [720*motion.dx, 720*motion.dy], -240, 240)
-            self.zoom = np.clip(self.zoom*motion.zoom, .28, 3.2)
+        self.roll = (self.roll + motion.roll + 180) % 360 - 180
+        self.exploded = np.clip(self.exploded + motion.spread, 0., 1.)
+        if motion.spread < 0 and self.exploded < .035:
+            self.exploded = 0.
+        self.offset = np.clip(self.offset + [720*motion.dx, 720*motion.dy], -240, 240)
+        self.zoom = np.clip(self.zoom*motion.zoom, .28, 3.2)
 
-    def render(self, frame, points, mode, fps):
+    def render(self, frame, points, mode, fps, hands=()):
         img = np.full((630, 1100, 3), INK, np.uint8)
         for i in range(0, 670, 32):
             cv2.line(img, (i, 66), (i, 570), (39, 32, 26))
@@ -53,11 +56,15 @@ class Demo:
         cy, sy = math.cos(self.yaw), math.sin(self.yaw)
         cp, sp = math.cos(self.pitch), math.sin(self.pitch)
         rot = np.array([[cy, sy*sp, sy*cp], [0, cp, -sp], [-sy, cy*sp, cy*cp]])
-        faces = self.faces @ rot.T
+        cr, sr = math.cos(math.radians(self.roll)), math.sin(math.radians(self.roll))
+        rot = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]]) @ rot
+        faces = self.faces.copy()
+        faces[self.fasteners, :, 2] += self.exploded*.95
+        faces = faces @ rot.T
         normals = np.cross(faces[:, 1]-faces[:, 0], faces[:, 2]-faces[:, 1])
         normals /= np.linalg.norm(normals, axis=1)[:, None]
         light = .55 + .45*np.maximum(0, normals @ [-.42, -.55, .71])
-        screen = (faces[:, :, :2]*218*self.zoom + [335, 316] + self.offset).astype(np.int32)
+        screen = (faces[:, :, :2]*185*self.zoom + [335, 330] + self.offset).astype(np.int32)
         for i in np.argsort(faces[:, :, 2].mean(axis=1)):
             cv2.fillConvexPoly(img, screen[i], tuple(self.colors[i]*light[i]), cv2.LINE_AA)
         img[:, 670:] = INK
@@ -66,7 +73,7 @@ class Demo:
         def label(x, y, msg, color=WHITE, size=.56):
             cv2.putText(img, msg, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, color, 1, cv2.LINE_AA)
 
-        label(26, 42, "JARVIS   /   Hand control", MINT, .78)
+        label(26, 42, "JARVIS   /   Hands 0.2", MINT, .78)
         label(693, 42, f"{frame.shape[1]} x {frame.shape[0]}     {fps:.0f} fps", GREY)
         preview = cv2.resize(frame, (384, 216))
         for hand in points:
@@ -74,13 +81,25 @@ class Demo:
             for chain in ((0,1,2,3,4), (0,5,6,7,8), (5,9,10,11,12),
                           (9,13,14,15,16), (13,17,18,19,20), (0,17)):
                 cv2.polylines(preview, [np.int32([coords[j] for j in chain])], False, MINT, 2)
+            if mode == "zoom":
+                cv2.line(preview, coords[4], coords[8], (75, 205, 255), 2)
             for j, pt in enumerate(coords):
                 cv2.circle(preview, pt, 5 if j in (4, 8) else 3, WHITE, -1)
         img[66:282, 693:1077] = preview
-        label(693, 339, {"release":"Open hand to enable", "ready":"Ready", "hold":"Hold pinch",
-                         "pan_zoom":"Pan + zoom", "orbit":"Orbit", "paused":"Paused"}[mode], MINT, .77)
-        for i, msg in enumerate(("Pinch and drag to orbit.", "Pinch both hands to pan.",
-                                 "Spread or close to zoom.", "Release to stop.")):
-            label(693, 394+i*37, msg)
-        label(26, 606, "R   Reset view          Space   Pause / resume          Q   Quit", GREY)
+        state = {"idle": "Hands out of view" if not points else "Show entire hand" if not hands else "Switching modes",
+                 "zoom": "Zoom", "pan": "Pan", "roll": "Roll",
+                 "assembly": "Assembly", "paused": "Paused"}[mode]
+        label(693, 328, state, MINT, .78)
+        if hands and mode != "paused":
+            h = hands[0]
+            readout = (f"Gap {h.gap:.2f}   Forward {h.depth:.2f}   "
+                       f"{h.fingers}")
+            if len(hands) == 2:
+                readout = f"Palm distance  {math.hypot(h.x-hands[1].x,h.y-hands[1].y):.2f}"
+            label(693, 361, readout, GREY, .52)
+        for i, msg in enumerate(("Open / close pinch to zoom", "Pan: thumb, index, middle",
+                                 "Point at lens and twist to roll", "Two hands apart / together")):
+            label(693, 412+i*39, msg, MINT if mode==("zoom","pan","roll","assembly")[i] else WHITE)
+        label(24, 605, f"Zoom {self.zoom:.2f}x      Roll {self.roll:+.0f} deg      Exploded {self.exploded:.0%}", WHITE)
+        label(693, 605, "R  Reset      Space  Pause      Q  Quit", GREY, .52)
         return img

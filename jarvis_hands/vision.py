@@ -48,7 +48,9 @@ def detect(engine, frame, timestamp_ms):
                                               data=rgb), timestamp_ms)
     height, width = frame.shape[:2]
     try:
-        hands = [Hand.measure(points, width/height) for points in result.hand_landmarks]
+        hands = [Hand.measure(points, width/height, world, labels[0].category_name if labels else "")
+                 for points, world, labels in zip(result.hand_landmarks,
+                                                  result.hand_world_landmarks, result.handedness)]
     except ValueError:
         hands = []
     return hands, result.hand_landmarks

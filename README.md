@@ -2,7 +2,7 @@
 
 Trying to be like Tony Stark
 
-JARVIS Hands turns a local webcam into orbit, pan and zoom controls for a 3D viewport. It ships a practice scene and a versioned process interface. Each application owns its camera transform. The worker sends no keyboard, mouse or CAD editing commands.
+JARVIS Hands 0.2 turns a local webcam into zoom, pan, roll and exploded-view controls for a 3D viewport. It ships a practice scene and a versioned process interface. Each application owns its camera transform. The worker sends no keyboard, mouse or CAD editing commands.
 
 ## First run on Windows
 
@@ -16,10 +16,33 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
 
 Setup creates a dedicated environment in `%LOCALAPPDATA%\JARVIS\venv`, installs the package and retrieves [Google's Hand Landmarker model](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker) once with a pinned SHA-256. The demo starts at a requested 1280 × 720, 30 fps. Confirm the preview shows the correct camera. Try `-Camera 1` on setup if needed. Setup saves the index in `%LOCALAPPDATA%\JARVIS\camera.txt`. Use `-Python C:\path\to\python.exe` to choose the interpreter when creating the environment.
 
-1. Center the webcam above your screen and angle it down until both hands fit. Keep your fingertips visible and your hands apart.
-2. Show an open hand until **Ready**. Touch thumb to index finger, hold briefly, then move the pinch to orbit.
-3. Pinch with both hands. Translate together to pan or change their separation to zoom. Open both hands before returning to one-hand control.
-4. Use **R** to recenter, **Space** to pause motion and **Q** to quit. Quit before opening a host application. Pause keeps the camera preview running.
+## Controls
+
+Frame both hands with room to move. The first frame sets a reference. There is no activation sequence. The active control lights up in the demo.
+
+| Motion | Result |
+| --- | --- |
+| One hand, thumb and index touching, open the gap | Zoom in |
+| One hand, thumb and index apart, close the gap | Zoom out |
+| Thumb, index and middle extended with ring and pinky folded, move across the image | Pan |
+| Same three fingers pointed toward the camera, twist the forearm | Roll about the viewing axis |
+| Two hands close together, spread them | Separate assembly components |
+| Two hands apart, bring them together | Reassemble |
+
+Keep the middle finger curled for zoom. Either hand works. Two visible hands always take priority. Start with palms close enough to fit but still separately visible. The demo lifts the six fasteners. Translation of both hands together has no effect. Dropping one hand briefly suppresses other controls. Lower your hand out of frame to reposition without undoing a zoom. Use **R** to reset, **Space** to pause motion and **Q** to release the camera before opening another app.
+
+The diagnostic line shows the thumb-index gap relative to palm size, forward direction and estimated extended fingers (T thumb, I index, M middle, R ring, P pinky). Look for `TIM--` when panning. Point the fingertips toward the lens until the mode reads **Roll** before twisting. A forward score above 0.66 starts roll, and 0.46 or less returns to pan. This is an estimate from a single RGB camera. If fingers overlap, try a slightly oblique angle. If motion stalls, check the active label and frame rate. Gaps longer than 350 ms reset the reference.
+
+## Update an existing Windows installation
+
+Close the old demo first. Run these commands from the JARVIS checkout. Setup remembers your last camera index.
+
+```powershell
+git pull --ff-only origin main
+if ($LASTEXITCODE -eq 0) {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+}
+```
 
 To repeat without setup, run
 
@@ -28,7 +51,7 @@ $jarvis = Join-Path $env:LOCALAPPDATA 'JARVIS'
 & "$jarvis\venv\Scripts\python.exe" -I -m jarvis_hands demo --camera (Get-Content "$jarvis\camera.txt")
 ```
 
-Try `--width 1920` for more detail, `--gain 0.7` for slower motion or `--pinch 0.4` if your pinch rarely registers. Adjust lighting and framing first. Tracking loss, abrupt position jumps and long frame gaps require a fresh open gesture. A single RGB camera cannot measure absolute hand depth. Crossing or obscuring hands can interrupt control. The application processes frames in memory on the local machine and does not record video.
+Try `--width 1920` for more detail, `--gain 0.7` for slower motion or `--pinch 0.4` to treat a slightly wider starting gap as a pinch. Adjust lighting and framing first. Tracking loss, abrupt position jumps and long frame gaps reset the motion reference. A single RGB camera cannot measure absolute hand depth. Crossing or obscuring hands can interrupt control. The application processes frames in memory on the local machine and does not record video.
 
 ## Integrate another viewport
 
@@ -51,16 +74,21 @@ worker = subprocess.Popen(
 Drain stdout off the UI thread. Each line is one JSON document. Keep stderr separate. Close stdin to stop the worker, wait for exit and release the handle. Only apply recent packets to the active foreground viewport on its UI thread. Discard old input on focus changes and stop the worker on hide or close. A terminal error packet contains `v` and `error`. Treat EOF as a stop.
 
 ```json
-{"v":1,"t":123.45,"mode":"pan_zoom","dx":0.01,"dy":-0.02,"zoom":1.04}
+{"v":2,"t":123.45,"mode":"pan","dx":0.01,"dy":-0.02,"zoom":1.0,"roll":0.0,"spread":0.0}
 ```
 
-- `t` is capture time in local Python monotonic seconds. Never apply a backlog after a slow render.
-- `release`, `ready` and `hold` produce no movement. Show a prompt to open hands on release.
-- `orbit` gives incremental mirrored x-right and y-down displacement in image widths. Start with 180 degrees per image width.
-- `pan_zoom` uses the same units for translation. Multiply view magnification by zoom. A value above one moves closer.
-- Each axis is capped at ±0.08 per frame. Zoom lies between exp(-0.18) and exp(0.18). Reject nonfinite or unfamiliar packets.
+Version 2 replaces the original pinch-to-orbit mapping. Update v1 consumers before enabling the new gestures.
 
-For in-process use, pass a list of `jarvis_hands.Hand(x, y, gap)` measurements and monotonic seconds to `Controller.update`. Gap is thumb-to-index distance divided by palm width. Start each session with a new controller. Other trackers can supply the same measurements.
+- `t` is capture time in local Python monotonic seconds. Discard stale frames.
+- `idle` stops movement. A stationary hand may report an active mode with zero movement.
+- `zoom` multiplies view magnification by zoom, from exp(-0.65) to exp(0.65).
+- `pan` adds mirrored x-right and y-down image-width deltas, limited to ±0.10 per frame.
+- `roll` adds signed degrees clockwise as seen by the user, limited to ±30 per frame.
+- `assembly` adds spread, limited to ±0.35, to a display-only explosion fraction clamped to [0, 1]. Ignore it for single parts. Restore original positions when closing. Do not update design or export coordinates.
+
+Reject nonfinite or unfamiliar packets. A new mode starts at zero motion. Never mix simultaneous controls.
+
+For in-process use, convert each tracked hand with `Hand.measure(image_landmarks, width/height, world_landmarks, handedness_label)`. Feed the list and monotonic seconds to `Controller.update` once per frame. For an alternative sensor supply the corresponding normalized palm position, gap, pose, forward component and knuckle angle directly in `Hand`.
 
 ## Development
 

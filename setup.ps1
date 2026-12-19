@@ -8,6 +8,10 @@ $ErrorActionPreference = "Stop"
 $base = Join-Path $env:LOCALAPPDATA "JARVIS"
 $venv = Join-Path $base "venv"
 $exe = Join-Path $venv "Scripts\python.exe"
+$cameraFile = Join-Path $base "camera.txt"
+if (!$PSBoundParameters.ContainsKey("Camera") -and (Test-Path -LiteralPath $cameraFile)) {
+    $Camera = [int](Get-Content -LiteralPath $cameraFile -Raw)
+}
 if (!(Test-Path -LiteralPath $exe)) {
     if ($Python) {
         & $Python -m venv $venv
