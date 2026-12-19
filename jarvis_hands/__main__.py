@@ -10,7 +10,7 @@ from .gestures import Controller
 
 
 def emit(**fields):
-    print(json.dumps(dict(v=2, **fields), allow_nan=False), flush=True)
+    print(json.dumps(dict(v=3, **fields), allow_nan=False), flush=True)
 
 
 def watch_pipe():
@@ -46,7 +46,7 @@ def run(args):
                 stamp = max(stamp+1, int(now*1000))
                 frame = cv2.flip(frame, 1)
                 hands, points = detect(engine, frame, stamp)
-                motion = control.reset() if paused else control.update(hands, now)
+                motion = control.update([], now) if paused else control.update(hands, now)
                 if demo is None:
                     emit(t=now, **asdict(motion))
                     continue

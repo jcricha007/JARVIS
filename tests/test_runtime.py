@@ -44,9 +44,9 @@ class Runtime(TestCase):
             self.assertEqual(main(), 1)
         cap.release.assert_called_once()
         packet, error = map(json.loads, output.getvalue().splitlines())
-        self.assertEqual(set(packet), {"v", "t", "mode", "dx", "dy", "zoom", "roll", "spread"})
+        self.assertEqual(set(packet), {"v", "t", "mode", "dx", "dy", "zoom", "roll", "spread", "yaw", "pitch"})
         self.assertEqual(packet["mode"], "idle")
-        self.assertEqual(packet["v"], 2)
+        self.assertEqual(packet["v"], 3)
         self.assertIn("disconnected", error["error"])
 
     def test_real_inference_when_installed(self):
@@ -57,3 +57,17 @@ class Runtime(TestCase):
         with detector() as engine:
             hands, points = detect(engine, np.zeros((360, 640, 3), dtype=np.uint8), 1)
             self.assertEqual((hands, points), ([], []))
+
+    def test_rigid_exploded_rotation(self):
+        d = Demo()
+        d.move(Motion("assembly", spread=.65))
+        before = d.orientation.copy()
+        for _ in range(250):
+            d.move(Motion("rotate", yaw=2., pitch=-1., roll=3.))
+        self.assertEqual(d.exploded, .65)
+        self.assertFalse(np.allclose(before, d.orientation))
+        np.testing.assert_allclose(d.orientation.T @ d.orientation, np.eye(3), atol=1e-12)
+        self.assertAlmostEqual(np.linalg.det(d.orientation), 1.)
+        before = d.orientation.copy()
+        d.move(Motion("locked"))
+        np.testing.assert_array_equal(d.orientation, before)

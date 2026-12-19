@@ -8,6 +8,14 @@ def tip(x=.3, y=.3, gap=.1, **kw):
     return Hand(x, y, gap, **kw)
 
 
+def point(side="Right", x=.3, y=.3):
+    return tip(gap=.9, side=side, fingers="-I---", index=(x, y))
+
+
+def fist(x, y=.3):
+    return tip(x, y, fingers="-----")
+
+
 class Gestures(unittest.TestCase):
     def setUp(self):
         self.c = Controller()
@@ -28,8 +36,8 @@ class Gestures(unittest.TestCase):
         self.assertLess(self.frame(tip(gap=.1)).zoom, 1.)
 
     def test_pan(self):
-        self.assertEqual(self.frame(tip(three=True)), Motion("pan"))
-        m = self.frame(tip(.37, .27, gap=.8, three=True))
+        self.assertEqual(self.frame(point()), Motion("pan"))
+        m = self.frame(point(x=.37, y=.27))
         self.assertGreater(m.dx, 0.)
         self.assertLess(m.dy, 0.)
         self.assertEqual(m.zoom, 1.)
@@ -40,7 +48,7 @@ class Gestures(unittest.TestCase):
         self.assertGreater(m.roll, 0.)
         self.assertLess(m.roll, 18.)
         self.assertEqual(m.dx, 0.)
-        self.assertEqual(self.frame(tip(three=True, depth=.2)), Motion("pan"))
+        self.assertEqual(self.frame(tip(three=True, depth=.2)), Motion("roll"))
 
     def test_two_hands_override_and_reverse(self):
         self.frame(tip(three=True))
@@ -73,7 +81,7 @@ class Gestures(unittest.TestCase):
 
     def test_pan_does_not_reuse_zoom_anchor(self):
         self.frame(tip())
-        self.assertEqual(self.frame(tip(.4, three=True)), Motion("pan"))
+        self.assertEqual(self.frame(point(x=.4)), Motion("pan"))
         self.assertEqual(self.frame(tip(.33, gap=.9)), Motion("zoom"))
 
     def test_three_finger_landmarks(self):
@@ -102,5 +110,71 @@ class Gestures(unittest.TestCase):
 
     def test_clamp(self):
         self.c = Controller(gain=3)
-        self.frame(tip(three=True))
-        self.assertAlmostEqual(self.frame(tip(.42, three=True)).dx, .10)
+        self.frame(point())
+        self.assertAlmostEqual(self.frame(point(x=.42)).dx, .10)
+
+    def test_left_index_latches_during_right_pan_and_survives_loss(self):
+        self.frame(point())
+        self.assertGreater(self.frame(point(x=.4)).dx, 0.)
+        stop = point("Left")
+        self.assertEqual(self.frame(stop, point()), Motion("hold"))
+        for _ in range(20):
+            result = self.frame(point(), stop)
+        self.assertEqual(result, Motion("locked"))
+        self.t += 1.
+        for _ in range(12):
+            self.assertEqual(self.frame(), Motion("locked"))
+        self.assertEqual(self.frame(tip(gap=.9)), Motion("locked"))
+        self.assertEqual(self.frame(tip(gap=.1)), Motion("locked"))
+        for _ in range(8):
+            result = self.frame(stop)
+        self.assertEqual(result, Motion("resume"))
+        for _ in range(12):
+            result = self.frame(point(x=.8))
+        self.assertEqual(result, Motion("pan"))
+        self.assertLess(self.frame(point(x=.74)).dx, 0.)
+
+    def test_single_frame_signal_is_safe(self):
+        self.frame(tip())
+        self.assertEqual(self.frame(point("Left")), Motion("hold"))
+        self.assertEqual(self.frame(tip(gap=1.)), Motion("zoom"))
+        self.assertFalse(self.c.locked)
+
+    def test_double_pinkies(self):
+        pinkies = tip(fingers="----P"), tip(.7, fingers="T---P")
+        self.frame(tip(), tip(.7))
+        self.assertEqual(self.frame(*pinkies), Motion("hold"))
+        for _ in range(8):
+            self.frame(*pinkies)
+        self.assertEqual(self.frame(fist(.3), fist(.6)), Motion("locked"))
+        for _ in range(12):
+            self.frame()
+        for _ in range(8):
+            result = self.frame(*pinkies)
+        self.assertEqual(result, Motion("resume"))
+        self.assertFalse(self.c.locked)
+
+    def test_hand_dropout_cannot_toggle_lock(self):
+        for _ in range(8):
+            self.frame(point("Left"))
+        self.frame()
+        for _ in range(20):
+            self.assertEqual(self.frame(point("Left")), Motion("locked"))
+
+    def test_rotate_ignores_spread_and_releases_without_jump(self):
+        self.frame(tip(.4), tip(.6))
+        self.assertEqual(self.frame(fist(.4), fist(.6)), Motion("rotate"))
+        self.assertEqual(self.frame(fist(.7), fist(.3)), Motion("rotate"))
+        m = self.frame(fist(.37, .31), fist(.77, .39))
+        self.assertGreater(m.roll, 0.)
+        self.assertGreater(m.pitch, 0.)
+        self.assertGreater(m.yaw, 0.)
+        self.assertEqual(m.spread, 0.)
+        self.assertEqual(self.frame(tip(.33), fist(.63)), Motion())
+        self.assertEqual(self.frame(tip(.33), tip(.63)), Motion())
+        self.t += .23
+        self.assertEqual(self.frame(tip(.2), tip(.8)), Motion("assembly"))
+
+    def test_pinch_takes_precedence_over_point_when_closed(self):
+        self.assertEqual(self.frame(tip(fingers="-I---", side="Right")), Motion("zoom"))
+        self.assertEqual(self.frame(tip(fingers="-I---", side="Left")), Motion("zoom"))

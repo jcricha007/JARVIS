@@ -2,7 +2,7 @@
 
 Trying to be like Tony Stark
 
-JARVIS Hands 0.2 turns a local webcam into zoom, pan, roll and exploded-view controls for a 3D viewport. It ships a practice scene and a versioned process interface. Each application owns its camera transform. The worker sends no keyboard, mouse or CAD editing commands.
+JARVIS Hands 0.3 turns a local webcam into navigation, locking and exploded-view controls for a 3D viewport. It ships a practice scene and a versioned process interface. Each application owns its camera transform. The worker sends no keyboard, mouse or CAD editing commands.
 
 ## First run on Windows
 
@@ -24,14 +24,25 @@ Frame both hands with room to move. The first frame sets a reference. There is n
 | --- | --- |
 | One hand, thumb and index touching, open the gap | Zoom in |
 | One hand, thumb and index apart, close the gap | Zoom out |
-| Thumb, index and middle extended with ring and pinky folded, move across the image | Pan |
-| Same three fingers pointed toward the camera, twist the forearm | Roll about the viewing axis |
-| Two hands close together, spread them | Separate assembly components |
-| Two hands apart, bring them together | Reassemble |
+| Right index only, thumb tucked, move the fingertip | Pan in any direction |
+| Thumb, index and middle extended, twist the forearm | Roll about the viewing axis |
+| Left index only, thumb tucked, even while using the right hand | Lock or resume hand controls |
+| Two open hands, spread or bring together | Explode or reassemble |
+| Two loose fists, move both to the side or up and down | Turn or tilt, keeping part spacing fixed |
+| Two loose fists, raise one while lowering the other | Roll without changing part spacing |
+| Only the pinky raised on each hand | Lock or resume hand controls |
 
-Keep the middle finger curled for zoom. Either hand works. Two visible hands always take priority. Start with palms close enough to fit but still separately visible. The demo lifts the six fasteners. Translation of both hands together has no effect. Dropping one hand briefly suppresses other controls. Lower your hand out of frame to reposition without undoing a zoom. Use **R** to reset, **Space** to pause motion and **Q** to release the camera before opening another app.
+### Hold a view
 
-The diagnostic line shows the thumb-index gap relative to palm size, forward direction and estimated extended fingers (T thumb, I index, M middle, R ring, P pinky). Look for `TIM--` when panning. Point the fingertips toward the lens until the mode reads **Roll** before twisting. A forward score above 0.66 starts roll, and 0.46 or less returns to pan. This is an estimate from a single RGB camera. If fingers overlap, try a slightly oblique angle. If motion stalls, check the active label and frame rate. Gaps longer than 350 ms reset the reference.
+Show the left index or both pinkies until **View locked** appears. Motion stops on the first detected frame. The lock engages after 160 ms and persists through tracking loss. Lower the signal for at least 300 ms. Show either lock signal again until **Release to resume** appears, then lower it. The next gesture begins with a new reference. The lock applies to gesture input in this session. Mouse controls and explicit reset remain available.
+
+### Inspect an assembly
+
+Spread open hands to separate the six fasteners. Close both hands into loose fists, as if grabbing the assembly on opposite sides. Move together to turn it or twist like a steering wheel. Open both hands to return to separation control. Keep them apart and avoid crossing. The camera tracks projected grip movement and twist. It cannot measure physical depth directly. A short pause during grip changes prevents unintended separation.
+
+### Troubleshooting
+
+The preview shows estimated handedness and extended fingers (T thumb, I index, M middle, R ring, P pinky). Look for `Right -I---` when panning and `TIM--` for roll. For zoom, extend the thumb away from the palm and curl the middle finger. Use an oblique angle if fingers overlap. Roll works without pointing directly into the lens. Lower your hand to reposition without undoing a zoom. Use **R** to reset the demo and its lock, **Space** to pause motion and **Q** to release the camera. Gaps longer than 350 ms reset the reference while retaining the lock.
 
 ## Update an existing Windows installation
 
@@ -74,21 +85,22 @@ worker = subprocess.Popen(
 Drain stdout off the UI thread. Each line is one JSON document. Keep stderr separate. Close stdin to stop the worker, wait for exit and release the handle. Only apply recent packets to the active foreground viewport on its UI thread. Discard old input on focus changes and stop the worker on hide or close. A terminal error packet contains `v` and `error`. Treat EOF as a stop.
 
 ```json
-{"v":2,"t":123.45,"mode":"pan","dx":0.01,"dy":-0.02,"zoom":1.0,"roll":0.0,"spread":0.0}
+{"v":3,"t":123.45,"mode":"pan","dx":0.01,"dy":-0.02,"zoom":1.0,"roll":0.0,"spread":0.0,"yaw":0.0,"pitch":0.0}
 ```
 
-Version 2 replaces the original pinch-to-orbit mapping. Update v1 consumers before enabling the new gestures.
+Version 3 adds view locking and two-hand rotation. Update consumers before launching the new worker.
 
 - `t` is capture time in local Python monotonic seconds. Discard stale frames.
-- `idle` stops movement. A stationary hand may report an active mode with zero movement.
+- `idle`, `hold`, `locked` and `resume` stop movement. A stationary hand may report an active mode with zero movement.
 - `zoom` multiplies view magnification by zoom, from exp(-0.65) to exp(0.65).
 - `pan` adds mirrored x-right and y-down image-width deltas, limited to ±0.10 per frame.
 - `roll` adds signed degrees clockwise as seen by the user, limited to ±30 per frame.
+- `rotate` applies yaw, pitch and roll in screen space. Each is limited to ±20 degrees per frame. Keep the view center, scale and assembly offsets fixed.
 - `assembly` adds spread, limited to ±0.35, to a display-only explosion fraction clamped to [0, 1]. Ignore it for single parts. Restore original positions when closing. Do not update design or export coordinates.
 
 Reject nonfinite or unfamiliar packets. A new mode starts at zero motion. Never mix simultaneous controls.
 
-For in-process use, convert each tracked hand with `Hand.measure(image_landmarks, width/height, world_landmarks, handedness_label)`. Feed the list and monotonic seconds to `Controller.update` once per frame. For an alternative sensor supply the corresponding normalized palm position, gap, pose, forward component and knuckle angle directly in `Hand`.
+For in-process use, convert each tracked hand with `Hand.measure(image_landmarks, width/height, world_landmarks, handedness_label)`. Feed the list and monotonic seconds to `Controller.update` once per frame. For an alternative sensor supply the corresponding normalized palm position, gap, three-finger pose, knuckle angle, side (Left or Right), finger mask and index tip in `Hand`. Use mirrored coordinates with horizontal and vertical distances expressed in image widths.
 
 ## Development
 
