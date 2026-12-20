@@ -1,7 +1,7 @@
 """Opt-in desk controls. Inputs use mirrored coordinates measured in image widths."""
 from collections import deque
 from dataclasses import dataclass
-from math import dist, exp, hypot, isfinite
+from math import atan2, copysign, degrees, dist, exp, hypot, isfinite, log
 
 
 @dataclass(frozen=True)
@@ -102,11 +102,53 @@ class Swipe:
         return 0
 
 
+class AssemblyGrip:
+    """Track the midpoint and tilt of a virtual handle between two fists."""
+    def __init__(self):
+        self.last_seen = -1.
+        self.reset()
+
+    def reset(self):
+        self.filtered = None
+
+    def update(self, hands, now, dt):
+        self.last_seen = now
+        a,b = sorted(hands,key=lambda h:h.x)
+        if b.x-a.x < .075 or dist(xy(a),xy(b)) < .12:
+            self.reset()
+            return Action("rotate")
+        # Relative size estimates push/pull. Equal changes in apparent
+        # size cancel, and the initial ratio accounts for unequal hands.
+        ratio = log(b.palm_size/a.palm_size) if min(a.palm_size,b.palm_size)>0 else 0.
+        target = ((a.x+b.x)/2, (a.y+b.y)/2, degrees(atan2(b.y-a.y,b.x-a.x)), ratio)
+        if (self.filtered is None or dt > .16 or
+                dist(target[:2],self.filtered[:2]) > .16 or
+                abs(target[2]-self.filtered[2]) > 50 or abs(ratio-self.filtered[3]) > .55):
+            self.started = now
+            self.filtered = target
+        if now-self.started < .075:
+            self.filtered = target
+            self.ratio0 = ratio
+            self.anchor = target[:3]
+            return Action("rotate")
+        self.filtered = tuple(f+(v-f)*(1-exp(-dt/tau)) for f,v,tau in
+                              zip(self.filtered,target,(.045,.045,.045,.095)))
+        x,y,roll,ratio = self.filtered
+        change = ratio-self.ratio0
+        # A neutral zone keeps small landmark fluctuations out of yaw.
+        x += .32*copysign(max(0.,abs(change)-.08),change)
+        delta = tuple(v-u if abs(v-u)>=eps else 0. for v,u,eps in
+                      zip((x,y,roll),self.anchor,(.005,.005,1.6)))
+        self.anchor = tuple(u+d for u,d in zip(self.anchor,delta))
+        return Action("rotate",*delta)
+
+
 class DeskControls:
     """Only emit relative changes. Shadow a new pose briefly before moving."""
 
     def __init__(self):
         self.swipe = Swipe()
+        self.grip = None
         self.brake_until = -1.
         self.last_pair = -1.
         self.locked = False
@@ -121,6 +163,8 @@ class DeskControls:
     def _clear(self):
         self.mode = None
         self.anchor = self.filtered = None
+        if self.grip is not None:
+            self.grip.reset()
 
     def _hold(self, now):
         self.release_at = None
@@ -142,15 +186,16 @@ class DeskControls:
             return Action()
         dt = now-self.last if self.last is not None else 0.
         self.last = now
-        # Two edge-on palms can get the same handedness label. Spacing
-        # depends only on positions. Never infer roles for other gestures.
-        if (len(hands)==2 and all(pose(h)=="prayer" for h in hands)
-                and hands[0].side == hands[1].side and abs(hands[0].x-hands[1].x) > .035):
-            by_side = dict(zip(("Left","Right"), sorted(hands,key=lambda h:h.x)))
-        else:
-            by_side = {h.side: h for h in hands}
+        # Both fists or edge-on palms can get the same handedness label.
+        # Only these symmetric gestures can use position in place of side.
+        by_side = {h.side: h for h in hands}
+        if len(hands)==2 and len(by_side)==1:
+            gap = abs(hands[0].x-hands[1].x)
+            if ((gap > .035 and all(pose(h)=="prayer" for h in hands)) or
+                    (gap > .12 and all(h.fist for h in hands))):
+                by_side = dict(zip(("Left","Right"), sorted(hands,key=lambda h:h.x)))
         if (len(hands) != len(by_side) or set(by_side) - {"Left", "Right"} or
-                any(not all(isfinite(v) for v in (h.x, h.y, h.angle, h.gap, *(h.index or ()),
+                any(not all(isfinite(v) for v in (h.x, h.y, h.angle, h.gap, h.palm_size, *(h.index or ()),
                                                    *(h.middle or ())))
                     for h in hands)):
             self._clear()
@@ -167,11 +212,28 @@ class DeskControls:
             self._clear()
             self.swipe.clear()
             self.two_handed = False
+            self.grip = None
             self.brake_until = now + .16
             return Action("brake")
         if now < self.brake_until and l != "swipe":
             return Action("brake")
-        if l == "grip":
+        # A pair of fists takes precedence over the single left-fist lock.
+        # When a fist is lost, never fall through to orbit, lock or part edit.
+        if l == r == "grip" and not self.wait_for_rest:
+            if self.grip is None:
+                self._clear()
+                self.swipe.clear()
+                self.two_handed = False
+                self.grip = AssemblyGrip()
+            return self.grip.update(hands,now,dt)
+        if self.grip is not None:
+            self.grip.reset()
+            if now-self.grip.last_seen <= .20 and ("absent" in (l,r) or "grip" in (l,r)):
+                return Action("rotate")
+            if "grip" in (l,r):
+                return Action("release")
+            self.grip = None
+        if l == "grip" and r != "grip":
             self.swipe.clear()
             return self._hold(now)
         if self.release_at is None:

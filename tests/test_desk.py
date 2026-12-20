@@ -93,6 +93,128 @@ class Trial(TestCase):
         self.tick()
         self.assertEqual(self.tick(hand("-----",angle=37.)),Action("orbit"))
 
+    def fists(self,x=.50,y=.28,tilt=0.,span=.42,depth=0.,count=1):
+        a=hand("-----","Left",x-span/2,y-tilt)
+        b=hand("-----","Right",x+span/2,y+tilt)
+        return self.tick(replace(a,palm_size=.1*(1-depth)),
+                         replace(b,palm_size=.1*(1+depth)),count=count)
+
+    def test_grip_axes_and_common_depth(self):
+        self.fists(count=6)
+        yaw=self.fists(x=.55)
+        self.assertGreater(yaw.x,0.)
+        self.assertEqual((yaw.y,yaw.twist),(0.,0.))
+        self.fists(x=.55,count=10)
+        pitch=self.fists(x=.55,y=.22)
+        self.assertLess(pitch.y,0.)
+        self.assertEqual((pitch.x,pitch.twist),(0.,0.))
+        self.fists(x=.55,y=.22,count=10)
+        roll=self.fists(x=.55,y=.22,tilt=.055)
+        self.assertGreater(roll.twist,0.)
+        self.assertEqual((roll.x,roll.y),(0.,0.))
+        self.tick(count=8)
+        self.fists(y=.3,count=6)
+        for size in (.09,.1,.11,.12):
+            self.assertEqual(self.tick(replace(self.stop,palm_size=size),
+                                       replace(hand("-----",x=.75),palm_size=size)),Action("rotate"))
+        self.assertGreater(self.fists(y=.3,depth=.18,count=3).x,0.)
+
+    def test_grip_preserves_rigid_assembly_and_camera_at_any_spacing(self):
+        for spread in (0.,.4,1.):
+            self.setUp()
+            s=self.s
+            s.spread=spread
+            s.selected=6
+            self.c.locked=True
+            s.nodes[0].local[:3,3]=[.2,.15,.1]
+            s.nodes[6].local[1,3]+=.05
+            camera=s.camera.copy()
+            before=[n.world(spread) for n in s.nodes]
+            self.fists(count=20)
+            self.fists(x=.56,y=.32,tilt=.04,count=18)
+            delta=s.nodes[0].local @ np.linalg.inv(before[0])
+            self.assertFalse(np.allclose(delta,np.eye(4)))
+            np.testing.assert_allclose(delta@np.r_[s.pivot,1.],np.r_[s.pivot,1.],atol=1e-10)
+            for node,old in zip(s.nodes,before):
+                np.testing.assert_allclose(node.world(spread),delta@old,atol=1e-10)
+            self.assertTrue(self.c.locked)
+            self.assertEqual((s.scale,s.selected,s.spread),(1.,6,spread))
+            np.testing.assert_array_equal(s.pan,[0.,0.])
+            np.testing.assert_array_equal(s.camera,camera)
+            self.assertEqual(len(s.history),1)
+            s.undo()
+            for node,old in zip(s.nodes,before):
+                np.testing.assert_array_equal(node.world(spread),old)
+
+    def test_grip_does_not_leak_to_single_fist_or_part_edit(self):
+        self.fists(count=7)
+        self.fists(x=.55,count=6)
+        fixed=self.s.nodes[0].local.copy()
+        camera=self.s.camera.copy()
+        self.tick(self.stop,count=22)
+        self.assertFalse(self.c.locked)
+        self.tick(hand("-----"),count=9)
+        self.tick(hand("-----",x=.63),count=8)
+        self.tick(self.left,hand("-----"),count=7)
+        self.tick(self.left,hand("-----",angle=26.),count=7)
+        np.testing.assert_array_equal(self.s.nodes[0].local,fixed)
+        np.testing.assert_array_equal(self.s.camera,camera)
+        self.tick(count=8)
+        self.tick(self.stop,count=16)
+        self.assertTrue(self.c.locked)
+
+    def test_grip_gap_brake_and_reentry(self):
+        self.fists(count=7)
+        self.fists(tilt=.04,count=5)
+        fixed=self.s.nodes[0].local.copy()
+        self.tick(self.stop,count=2)
+        self.fists(x=.41,count=6)
+        np.testing.assert_array_equal(self.s.nodes[0].local,fixed)
+        self.fists(x=.46,count=5)
+        self.assertEqual(len(self.s.history),1)
+        before=self.s.nodes[0].local.copy()
+        self.assertEqual(self.tick(hand("-I---","Left"),hand("-----")),Action("brake"))
+        self.fists(x=.56,count=9)
+        np.testing.assert_array_equal(self.s.nodes[0].local,before)
+        self.fists(x=.51,count=5)
+        self.assertEqual(len(self.s.history),2)
+
+    def test_grip_span_overlap_and_mirroring(self):
+        self.fists(count=5)
+        for span in (.48,.38,.25,.08,.34):
+            self.fists(span=span,count=5)
+        self.assertFalse(self.s.history)
+        self.assertEqual(self.s.spread,.38)
+        for reflect in (True,False):
+            c=DeskControls()
+            mirror=Mirror(reflect,True)
+            for i in range(9):
+                hands=[hand("-----","Left",.25),hand("-----","Right",.75)]
+                if i==8:
+                    hands=[replace(h,x=h.x+.04,y=h.y+.04*j) for j,h in enumerate(hands)]
+                action=c.update([mirror.hand(h) for h in reversed(hands)],i*.04)
+            self.assertEqual(action.x<0,reflect)
+            self.assertEqual(action.twist<0,reflect)
+
+    def test_symmetric_grip_with_duplicate_labels_then_prayer(self):
+        self.tick(hand("-----","Left",.25),hand("-----","Left",.75),count=8)
+        self.tick(hand("-----","Left",.31),hand("-----","Left",.81),count=8)
+        self.assertFalse(self.c.locked)
+        self.assertFalse(np.allclose(self.s.nodes[0].local,np.eye(4)))
+        fixed=self.s.nodes[0].local.copy()
+        self.assertEqual(self.tick(palm("Left",.45),palm("Right",.55)),Action("separate"))
+        self.tick(palm("Left",.34),palm("Right",.66),count=6)
+        self.assertGreater(self.s.spread,.8)
+        np.testing.assert_array_equal(self.s.nodes[0].local,fixed)
+        self.assertEqual(len(self.s.history),2)
+
+    def test_grip_compound_rotation_returns_to_start(self):
+        for _ in range(100):
+            for x,y,twist in ((.02,0,2.),(0,.04,0.),(-.02,0,0.),(0,-.04,-2.)):
+                self.s.apply(Action("rotate",x,y,twist))
+        np.testing.assert_allclose(self.s.nodes[0].local,np.eye(4),atol=1e-12)
+        self.assertEqual(len(self.s.history),1)
+
     def test_prayer_landmarks(self):
         for side in ("Left","Right"):
             self.assertTrue(palm(side,.45).prayer)

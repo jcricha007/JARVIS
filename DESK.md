@@ -1,4 +1,4 @@
-# JARVIS Desk 0.8 trial
+# JARVIS Desk 0.9 trial
 
 This opt-in webcam demo explores camera and assembly controls. The standard demo and stream protocol are unchanged. This trial has no connection to your CAD files.
 
@@ -30,6 +30,20 @@ Unlock the camera and bring your palms together in front of your chest, fingers 
 
 Lower both hands to keep the current spacing. You can start with your palms apart to compress later. Each stroke starts at the current exploded percentage, so joining your palms never resets the view. If tracking briefly loses a hand, spacing pauses and resumes from the newly detected distance. The right pinch still controls zoom.
 
+## Rotate the whole assembly
+
+Hold two loose fists apart as though gripping the sides of the object. Wait for the amber line and **Rotate assembly**. The whole model turns about its current center, even with a bolt selected or the camera locked. The highlighted selection, camera position and explosion level stay fixed.
+
+| Motion | Result |
+| --- | --- |
+| Push one fist toward the webcam and pull the other toward you | Turn the assembly left or right. Moving both fists sideways also works. |
+| Raise or lower both fists together | Tilt the assembly up or down. |
+| Raise one fist and lower the other | Roll the assembly like a steering wheel. |
+
+Push-pull uses changes in relative palm size to estimate depth. If your wrists turn or tracking is noisy, use the sideways motion. Moving your fists farther apart leaves assembly spacing unchanged. Switch to upright prayer hands to adjust spacing.
+
+Open both fists to finish the turn. Grip again to continue from the current orientation. A brief loss of one fist pauses motion, and tracking resumes from a fresh reference. If one fist stays closed, release it before switching to a single-hand control. The left index still brakes immediately. Press **Z** to undo a turn.
+
 ## Camera performance
 
 Desk requests 1280 × 720 at 30 fps and Windows MJPG, then tracks a 640-pixel-wide frame. Capture, inference and drawing run concurrently, retaining only the latest sample at each stage. The two counters show measured input and displayed tracking rates, averaged over up to 30 intervals. Camera rate can vary with lighting and the device. If capture is close to 30 but tracking falls behind, check CPU load.
@@ -44,7 +58,8 @@ Relax your hands or lower them out of frame to stop. Start a new pose briefly be
 | Turn and tilt | Right loose fist. Drag horizontally or vertically. |
 | Roll | Twist the same fist like a knob. |
 | Zoom | Open a right thumb-index pinch to zoom in. Close the gap to zoom out. Keep at least one other finger extended to distinguish a pinch from a fist. |
-| Lock or unlock camera | Hold a left fist for half a second. Relax between toggles. |
+| Rotate whole assembly | Hold two loose fists apart. Turn, tilt or roll as described above. |
+| Lock or unlock camera | Hold a left fist by itself for half a second. Relax between toggles. |
 | Brake | Hold up only the left index. Lower the hand to resume. |
 | Select | Swipe the left index and middle fingers together. Left selects the previous part and right selects the next. |
 | Explode or reassemble | Hold upright palms facing each other. Spread to explode and close to compress. |
@@ -59,4 +74,4 @@ Z undoes a continuous manipulation. R restores the initial scene. Space toggles 
 
 ## Desk check
 
-Use the prayer gesture to spread the coupling. Frame a bolt and lock the camera. Swipe with two left fingers to Fastener set, show the left palm, then lift the entire set with your right index finger. Relax the hand. Swipe to Bolt 1 and shift just that bolt. Turn it with the right fist while the left palm remains open. Undo twice and check the view framing and adjacent bolts. Finally drop the left hand mid-drag and verify that the camera stays still.
+Use the prayer gesture to compress the coupling. Grip it with both fists and turn it. Open your hands, spread the coupling and repeat the turn. Check that the explosion percentage stays fixed during each turn. Frame a bolt and lock the camera. Swipe with two left fingers to Fastener set, show the left palm, then lift the entire set with your right index finger. Relax the hand. Swipe to Bolt 1 and shift just that bolt. Turn it with the right fist while the left palm remains open. Undo twice and check the view framing and adjacent bolts. Finally drop the left hand mid-drag and verify that the camera stays still.

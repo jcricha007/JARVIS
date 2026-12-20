@@ -48,7 +48,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     def label(x,y,text,color=INK,size=.53):
         cv2.putText(img,text,(x,y),cv2.FONT_HERSHEY_SIMPLEX,size,color,1,cv2.LINE_AA)
 
-    label(22,44,"JARVIS   /   Desk 0.8",GREEN,.68)
+    label(22,44,"JARVIS   /   Desk 0.9",GREEN,.68)
     label(324,43,"Camera locked" if controls.locked else "Camera free",
           AMBER if controls.locked else DIM,.58)
     label(588,43,f"Zoom {scene.scale:.2f}x     Exploded {scene.spread:.0%}")
@@ -71,9 +71,14 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     label(18,622,"< Prev         Next >",DIM,.52)
     h,w = frame.shape[:2]
     preview = cv2.resize(frame,(324,182))
-    if action.name=="separate" and controls.anchor is not None and len(hands)==2:
+    rotating = action.name=="rotate"
+    held = rotating and controls.grip is not None and controls.grip.filtered is not None
+    if len(hands)==2 and (held or (action.name=="separate" and controls.anchor is not None)):
         points = [(int(324*hand.x),int(182*hand.y*w/h)) for hand in hands]
-        cv2.line(preview,*points,GREEN,2,cv2.LINE_AA)
+        cv2.line(preview,*points,AMBER if held else GREEN,2,cv2.LINE_AA)
+        if held:
+            center = tuple((a+b)//2 for a,b in zip(*points))
+            cv2.circle(preview,center,6,AMBER,2,cv2.LINE_AA)
     for hand in hands:
         x,y = int(324*hand.x), int(182*hand.y*w/h)
         cv2.circle(preview,(x,y),7,GREEN,-1)
@@ -97,19 +102,22 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
               "unclear":"Show both palms"}
     if name=="separate":
         labels[name] = "Spread or close" if controls.anchor is not None else "Show both palms"
+    if rotating:
+        labels[name] = "Rotate assembly" if held else "Hold fists apart"
     label(934,346,labels[name],AMBER if name=="brake" else GREEN,.69)
     if name=="brake":
         cv2.rectangle(img,(432,84),(727,121),BG,-1)
         label(451,109,"PAUSED    Left index brake",AMBER,.57)
     if save_failed:
         label(270,646,"Controls changed for this session only",AMBER)
-    label(934,378,"Target   "+scene.target.name)
+    label(934,378,"Target   "+("Full assembly" if rotating else scene.target.name))
     guide = (("pan","Right index to pan"),("orbit","Right fist to drag and twist"),
              ("zoom","Open / close pinch to zoom"),("separate","Prayer hands to explode"),
+             ("rotate","Two fists to rotate assembly"),
              ("move","Left palm + index to move"),("turn","Left palm + fist to turn"),
              ("brake","Left index to pause"),("locking","Left fist to toggle lock"))
     for i,(key,text) in enumerate(guide):
-        label(934,412+32*i,text,GREEN if key==name else INK,.51)
+        label(934,410+29*i,text,GREEN if key==name else INK,.51)
     label(20,698,"Z   Undo       R   Reset       Space   Lock camera       Q   Quit",DIM,.55)
     for (x,end,title,key),on in zip(TOGGLES,(mirror.swap,mirror.reflect)):
         img[670:712,x:end] = (61,73,38) if on else PANEL

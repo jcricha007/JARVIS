@@ -23,6 +23,7 @@ class Hand:
     index: tuple[float, float] | None = None
     middle: tuple[float, float] | None = None
     prayer: bool = False
+    palm_size: float = 0.  # projected palm span in image widths
 
     @property
     def pointing(self):
@@ -77,7 +78,7 @@ class Hand:
                   and rise > .78 * reach and reach > 1.25 * size
                   and (depth_ratio > .50 or (narrow and depth_ratio > -.20)))
         return cls(x, y, gap, three, forward, angle, side, fingers,
-                   points[8], points[12], prayer)
+                   points[8], points[12], prayer, size)
 
 
 @dataclass(frozen=True)

@@ -82,19 +82,48 @@ class Scene:
             for node, pose in zip(self.nodes, poses):
                 node.local = pose
 
+    def _start_rotation(self):
+        # Measure the displayed assembly in root coordinates. Include the
+        # current explosion offsets and edits, independent of selection.
+        self.start_pose = self.nodes[0].local.copy()
+        inv = np.linalg.inv(self.start_pose)
+        blocks = []
+        for node in self.nodes:
+            if node.vertices is not None:
+                pose = inv @ node.world(self.spread)
+                blocks.append(node.vertices.reshape(-1,3) @ pose[:3,:3].T + pose[:3,3])
+        vertices = np.concatenate(blocks)
+        center = (vertices.min(axis=0)+vertices.max(axis=0))*.5
+        self.pivot = self.start_pose[:3,:3] @ center + self.start_pose[:3,3]
+        self.angles = np.zeros(3)
+
+    def _rotate_assembly(self, action):
+        # Rebuild relative to the starting pose, so retracing the same
+        # hand motion restores the orientation even after compound turns.
+        self.angles += [action.x*4.6,-action.y*4.6,math.radians(action.twist)]
+        r = self.camera.T @ rotation(*self.angles) @ self.camera
+        root = self.nodes[0].local
+        root[:3,:3] = r @ self.start_pose[:3,:3]
+        root[:3,3] = self.pivot + r @ (self.start_pose[:3,3]-self.pivot)
+
     def apply(self, action):
         name = action.name
         if action.step:
             self.selected = (self.selected+action.step) % len(self.nodes)
         if name != self.active:
             self.active = None
-        if name not in ("orbit","pan","zoom","turn","move","separate"):
+        if name not in ("orbit","pan","zoom","turn","move","separate","rotate"):
             return
         if not (action.x or action.y or action.twist):
             return
         if self.active is None:
             self.history = self.history[-39:] + [self.snapshot()]
             self.active = name
+            if name == "rotate":
+                self._start_rotation()
+        if name == "rotate":
+            self._rotate_assembly(action)
+            return
         xy = np.array([action.x, action.y])
         r = rotation(action.x*4.6, -action.y*4.6, math.radians(action.twist))
         if name == "zoom":
