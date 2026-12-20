@@ -51,12 +51,17 @@ class Mirror:
 
 class Calibrate:
     """Two explicit assignments. Keep the active settings intact until Save."""
+    MAX_AGE = .75
+    MAX_GAP = .45
+    HOLD = .20
+
     def __init__(self, previous=None):
         self.reflect = previous.reflect if previous else False
         self.bindings = {}
         self.stage = "capture"
         self.track = deque(maxlen=120)
         self.candidate = None
+        self.snapshot = None
         self.progress = 0.
         self.message = ""
         self.empty_since = None
@@ -70,11 +75,41 @@ class Calibrate:
     def preview(self):
         return Mirror(self.reflect,self.bindings.get("Left")=="Right")
 
-    def observe(self, hands, now):
+    def _reset_track(self):
+        self.track.clear()
+        self.snapshot = None
+        self.progress = 0.
+
+    @property
+    def can_capture(self):
+        return self.stage == "capture" and self.snapshot is not None
+
+    def freeze(self, now):
+        """Use the same single-hand sample for both the picture and its label."""
+        if not self.can_capture:
+            return False
+        stamp, _, hand = self.snapshot
+        if not 0 <= now-stamp <= self.MAX_AGE:
+            self._reset_track()
+            self.message = "Waiting for a recent frame"
+            return False
+        self.candidate = hand.side
+        self.stage = "assign"
+        self.message = ""
+        return True
+
+    def observe(self, hands, now, frame=None, *, received=None):
         if self.stage in ("review","assign"):
             return
-        if self.previous_time is not None and not 0 < now-self.previous_time <= .20:
-            self.track.clear()
+        if received is None:
+            received = now
+        if not 0 <= received-now <= self.MAX_AGE:
+            self._reset_track()
+            self.empty_since = None
+            self.message = "Video delayed. Waiting for a fresh frame."
+            return
+        if self.previous_time is not None and not 0 < now-self.previous_time <= self.MAX_AGE:
+            self._reset_track()
             self.empty_since = None
         self.previous_time = now
         if self.stage == "clear":
@@ -86,33 +121,43 @@ class Calibrate:
                 self.stage = "capture"
                 self.message = ""
             return
-        if len(hands)!=1 or hands[0].side not in ("Left","Right"):
-            self.track.clear()
-            self.progress = 0.
-            self.message = "Show only one hand" if hands else "Waiting for a hand"
+
+        q = self.track
+        if q and (now-q[-1][0] > self.MAX_GAP or (not hands and received-q[-1][0] > self.MAX_AGE)):
+            self._reset_track()
+        if not hands:
+            self.message = "Briefly lost hand" if q else "No hand detected. Move closer."
+            return
+        if len(hands) != 1:
+            self._reset_track()
+            self.message = "Show only one hand"
             return
         hand = hands[0]
-        q = self.track
-        if q and abs(hand.x-q[0][1])+abs(hand.y-q[0][2]) > .095:
-            q.clear()
-        q.append((now,hand.x,hand.y,hand.side))
-        while now-q[0][0]>.75:
-            q.popleft()
-        self.progress = min(1., (now-q[0][0])/.50, len(q)/6)
-        self.message = "Hold steady"
-        if self.progress < 1.:
+        if hand.side not in ("Left","Right"):
+            self._reset_track()
+            self.message = "Side unclear. Face palm toward lens."
             return
-        votes = sum(t[3]=="Left" for t in q)/len(q)
-        if .20 < votes < .80:
-            self.message = "Turn your palm toward the camera"
-            return
-        raw = "Left" if votes>=.80 else "Right"
-        if raw in self.bindings:
+        if hand.side in self.bindings:
+            self._reset_track()
             self.message = "Same hand detected. Try the other."
             return
-        self.candidate = raw
-        self.stage = "assign"
-        self.message = ""
+
+        # Camera frames are owned by the pipeline and never reused. Keep just
+        # one for manual capture, including across a brief tracking dropout.
+        self.snapshot = (now,frame,hand)
+        q.append((now,hand.side))
+        while now-q[0][0] > 1.0:
+            q.popleft()
+        # Translation does not change handedness. Require several agreeing
+        # readings, but don't restart the hold when a palm moves in the frame.
+        votes = sum(side == hand.side for _,side in q)
+        self.progress = min(1., (now-q[0][0])/self.HOLD, votes/3)
+        self.message = "Hand detected. Capturing..."
+        if self.progress >= 1.:
+            if votes*3 >= len(q)*2:
+                self.freeze(received)
+            else:
+                self.message = "Side fluctuating. Check your palm."
 
     def assign(self, physical):
         if (self.stage!="assign" or physical not in ("Left","Right") or
@@ -121,8 +166,7 @@ class Calibrate:
         self.bindings[self.candidate] = physical
         self.stage = "review" if len(self.bindings)==2 else "clear"
         self.candidate = None
-        self.track.clear()
-        self.progress = 0.
+        self._reset_track()
         self.message = ""
         return True
 

@@ -1,4 +1,4 @@
-# JARVIS Desk 0.5 trial
+# JARVIS Desk 0.6 trial
 
 This opt-in webcam demo explores camera and assembly controls. The standard demo and stream protocol are unchanged. This trial has no connection to your CAD files.
 
@@ -14,13 +14,15 @@ The trial reads your saved camera index. Add --camera 1 to override it. Adjust t
 
 ## Assign your hands
 
-Desk opens setup automatically for a new camera index or a profile from 0.4. Press **C** anytime to start over. The model stays still throughout setup.
+Desk opens setup automatically for a new camera index or a profile from 0.4. Press **C** anytime to start over, or launch with `--calibrate` to reopen setup even for a saved profile. The model stays still throughout setup.
 
-1. Show either hand by itself, palm toward the camera. Hold still for half a second until the picture freezes.
+1. Show either hand by itself, palm toward the camera. A green dot means you can capture it. Desk freezes the picture automatically after about 0.2 seconds of consistent detection. Press **Space** or click **Capture hand** to freeze it immediately.
 2. Click **Left** or **Right**, or press **L** or **R**, according to the hand you raised. You can lower it before choosing.
 3. Keep both hands out of view until prompted. Show the other hand, then confirm its label. If Desk sees the same hand twice, face your other palm squarely toward the lens.
 4. Check the live labels. Move right and press **M** if the preview moves left. This flips horizontal motion without changing the hand labels. Use **C** to redo incorrect assignments.
 5. Click **Save and continue** or press **Enter**, then lower both hands before starting a gesture. **Esc** cancels setup and keeps the previous settings.
+
+If the frame stays live, check the message beside the preview. An amber dot during capture means the frame is ineligible. Show only one palm, check that you are using the other hand for the second step, and check the tracking rate and delay under the preview. Desk can use the last good frame during a brief dropout. It rejects frames more than 750 ms old for setup. The 200 ms motion cutoff still applies during normal use.
 
 Desk saves only the hand and mirror settings per camera index, with no photos or video. In the model view, **M** flips horizontal motion and **H** swaps hand labels. These changes persist only after setup has been completed for that camera.
 

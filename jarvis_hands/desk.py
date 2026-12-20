@@ -45,7 +45,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     def label(x,y,text,color=INK,size=.53):
         cv2.putText(img,text,(x,y),cv2.FONT_HERSHEY_SIMPLEX,size,color,1,cv2.LINE_AA)
 
-    label(22,44,"JARVIS   /   Desk 0.5",GREEN,.68)
+    label(22,44,"JARVIS   /   Desk 0.6",GREEN,.68)
     label(324,43,"Camera locked" if controls.locked else "Camera free",
           AMBER if controls.locked else DIM,.58)
     label(588,43,f"Zoom {scene.scale:.2f}x     Exploded {scene.spread:.0%}")
@@ -100,13 +100,14 @@ def main():
     path = Path(os.environ.get("LOCALAPPDATA") or Path.home()/".cache")/"JARVIS"/"camera.txt"
     parser = argparse.ArgumentParser()
     parser.add_argument("--camera",type=int,default=int(path.read_text().strip()) if path.exists() else 0)
+    parser.add_argument("--calibrate",action="store_true",help="Reopen hand setup for this camera")
     args = parser.parse_args()
     from .vision import camera, detector, detect
     settings = path.parent / f"desk-direction-{args.camera}.json"
     mirror = Mirror.load(settings)
     calibrated = mirror is not None
     mirror = mirror or Mirror.load(settings,legacy=True) or Mirror()
-    calibration = None if calibrated else Calibrate(mirror)
+    calibration = Calibrate(mirror) if args.calibrate or not calibrated else None
     setup = SetupScreen()
     controls, scene, cache = DeskControls(), Scene(), {}
     name = "JARVIS Desk"
@@ -133,9 +134,8 @@ def main():
                         fps = rate.tick(last_result)
                         fresh = last_result-now < .20
                         if calibration is not None:
-                            if fresh:
-                                calibration.observe(raw,now)
-                            image = setup.render(calibration,frame,raw,args.camera)
+                            calibration.observe(raw,now,frame,received=last_result)
+                            image = setup.render(calibration,frame,raw,args.camera,fps,last_result-now)
                         else:
                             hands = [mirror.hand(h) for h in raw]
                             action = controls.update(hands if fresh else [], now)
@@ -153,10 +153,12 @@ def main():
                         break
                     if key == ord("c"):
                         calibration = Calibrate(mirror)
-                        setup.still = None
                         setup.buttons.clear()
                         continue
                     if calibration is not None:
+                        if key == 32:
+                            calibration.freeze(time.monotonic())
+                            continue
                         if key in (ord("l"),ord("r"),ord("L"),ord("R")):
                             calibration.assign("Left" if chr(key).lower()=="l" else "Right")
                             continue
@@ -174,7 +176,6 @@ def main():
                             continue
                         calibration = None
                         setup.buttons.clear()
-                        setup.still = None
                         lock = controls.locked
                         controls = DeskControls()
                         controls.locked = lock

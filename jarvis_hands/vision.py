@@ -42,13 +42,25 @@ def detector():
         min_tracking_confidence=.55))
 
 
+def hand_side(labels):
+    if not labels:
+        return ""
+    label = labels[0]
+    for name in (label.category_name, label.display_name):
+        side = (name or "").strip().capitalize()
+        if side in ("Left","Right"):
+            return side
+    # The pinned hand-v1 classifier exposes these IDs even without text.
+    return {0: "Right", 1: "Left"}.get(label.index, "")
+
+
 def detect(engine, frame, timestamp_ms):
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     result = engine.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,
                                               data=rgb), timestamp_ms)
     height, width = frame.shape[:2]
     try:
-        hands = [Hand.measure(points, width/height, world, labels[0].category_name if labels else "")
+        hands = [Hand.measure(points, width/height, world, hand_side(labels))
                  for points, world, labels in zip(result.hand_landmarks,
                                                   result.hand_world_landmarks, result.handedness)]
     except ValueError:

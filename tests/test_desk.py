@@ -205,9 +205,9 @@ class Trial(TestCase):
             self.observe(c,[self.left if i%2 else replace(self.left,side="Right")],1)
         self.assertEqual(c.stage,"capture")
         self.observe(c,[])
-        self.observe(c,[self.left],9)
+        self.observe(c,[self.left],4)
         self.t+=1
-        self.observe(c,[self.left],9)
+        self.observe(c,[self.left],4)
         self.assertEqual(c.stage,"capture")
         self.observe(c,[self.left])
         self.assertTrue(c.assign("Left"))
@@ -218,7 +218,48 @@ class Trial(TestCase):
                 c.save(path)
             self.assertEqual(Mirror.load(path),Mirror(True))
 
-    def run_desk(self,folder,events):
+    def test_capture_uses_label_despite_drift_dropouts_and_slow_frames(self):
+        for dt in (.033,.23):
+            c=Calibrate()
+            for i in range(20):
+                h=replace(self.left,x=.25+.018*i)
+                stamp=i*dt
+                c.observe([] if i%5==3 else [h],stamp,received=stamp+.24)
+            self.assertEqual(c.stage,"assign")
+            self.assertEqual(c.candidate,"Left")
+
+    def test_capture_does_not_reuse_ambiguous_or_stale_frames(self):
+        for invalid in ([self.left,hand("TIMRP")],[replace(self.left,side="")]):
+            c=Calibrate()
+            c.observe([self.left],0)
+            c.observe(invalid,.03)
+            self.assertFalse(c.freeze(.04))
+        c=Calibrate()
+        c.observe([self.left],0,received=1.)
+        self.assertFalse(c.can_capture)
+        c.observe([self.left],2.)
+        self.assertFalse(c.freeze(3.))
+        c.observe([self.left],4.)
+        c.observe([],4.55)
+        self.assertFalse(c.freeze(4.56))
+
+    def test_manual_capture_preserves_matching_frame_during_dropout(self):
+        c=Calibrate()
+        frame=np.full((360,640,3),100,np.uint8)
+        blank=np.zeros_like(frame)
+        c.observe([self.left],0,frame)
+        c.observe([],.05,blank)
+        self.assertTrue(c.freeze(.1))
+        image=desk.SetupScreen().render(c,blank,[],0)
+        np.testing.assert_array_equal(image[200,100],[100,100,100])
+        self.assertEqual(c.candidate,"Left")
+        self.assertTrue(c.assign("Right"))
+        self.assertIsNone(c.snapshot)
+        self.observe(c,[])
+        self.observe(c,[self.left])
+        self.assertFalse(c.freeze(self.t))
+
+    def run_desk(self,folder,events,*args):
         frame=np.zeros((360,640,3),np.uint8)
         events=iter(events)
         def sample(timeout):
@@ -233,7 +274,7 @@ class Trial(TestCase):
             wait.side_effect=respond
             return frame,hands,self.t,30
         with (patch.dict("os.environ",LOCALAPPDATA=folder),
-              patch("sys.argv",["desk","--camera","2"]),
+              patch("sys.argv",["desk","--camera","2",*args]),
               patch("jarvis_hands.vision.camera"),patch("jarvis_hands.vision.detector"),
               patch.object(desk,"Pipeline") as pipeline,patch.object(desk,"time") as clock,
               patch("cv2.namedWindow"),patch("cv2.setMouseCallback") as register,
@@ -258,6 +299,15 @@ class Trial(TestCase):
             self.assertEqual(Mirror.load(path),Mirror(True,True))
             self.run_desk(d,[([],ord("c"))]+setup+[(both,27),([],ord("q"))])
             self.assertEqual(Mirror.load(path),Mirror(True,True))
+
+    def test_forced_setup_manual_space_and_click(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)/"JARVIS"/"desk-direction-2.json"
+            Mirror().save(path)
+            events=([([self.left],32),([],ord("r"))]+[([],-1)]*10+
+                    [([hand("TIMRP")],(900,495)),([],ord("l")),([],13),([],ord("q"))])
+            self.run_desk(d,events,"--calibrate")
+            self.assertEqual(Mirror.load(path),Mirror(False,True))
 
     def test_latest_and_fps(self):
         q=Queue(1)

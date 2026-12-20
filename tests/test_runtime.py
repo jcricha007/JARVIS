@@ -9,7 +9,7 @@ import numpy as np
 from jarvis_hands import Motion
 from jarvis_hands.__main__ import main
 from jarvis_hands.demo import Demo
-from jarvis_hands.vision import detect, detector, model_file
+from jarvis_hands.vision import detect, detector, model_file, hand_side
 
 
 class Runtime(TestCase):
@@ -48,6 +48,14 @@ class Runtime(TestCase):
         self.assertEqual(packet["mode"], "idle")
         self.assertEqual(packet["v"], 3)
         self.assertIn("disconnected", error["error"])
+
+    def test_side_falls_back_when_category_name_missing(self):
+        self.assertEqual(hand_side([]),"")
+        for index,side in ((0,"Right"),(1,"Left"),(-1,"")):
+            label=Mock(category_name=None,display_name="",index=index)
+            self.assertEqual(hand_side([label]),side)
+        self.assertEqual(hand_side([Mock(category_name="",display_name=" right ")]),"Right")
+        self.assertEqual(hand_side([Mock(category_name="LEFT",display_name="")]),"Left")
 
     def test_real_inference_when_installed(self):
         try:
