@@ -1,4 +1,5 @@
 from unittest import TestCase
+from types import SimpleNamespace
 from unittest.mock import patch
 import cv2
 from jarvis_hands import desk
@@ -17,6 +18,18 @@ from jarvis_hands.desk_scene import Scene
 def hand(mask, side="Right", x=.55, y=.3, angle=0.):
     return Hand(x,y,.12 if mask == "--MRP" else .95, angle=angle, side=side,
                 fingers=mask, index=(x,y))
+
+
+def palm(side, x, y=.30, width=.018, depth=.054, up=1):
+    # Project a wrist, thumb and four upright fingers into the camera plane.
+    sign = 1 if side=="Left" else -1
+    points = [(x,y+.06*up,0.)] + [(x,y+.03*up,.02)]*4
+    for i in range(4):
+        offset=i/3-.5
+        points.extend((x+sign*width*offset,y-up*dy,-depth*offset)
+                      for dy in (.01,.04,.06,.09))
+    landmarks=[SimpleNamespace(x=u,y=v,z=z) for u,v,z in points]
+    return Hand.measure(landmarks,1.,side=side)
 
 
 class Trial(TestCase):
@@ -80,16 +93,68 @@ class Trial(TestCase):
         self.tick()
         self.assertEqual(self.tick(hand("-----",angle=37.)),Action("orbit"))
 
+    def test_prayer_landmarks(self):
+        for side in ("Left","Right"):
+            self.assertTrue(palm(side,.45).prayer)
+            self.assertTrue(palm(side,.45,depth=0.).prayer)
+            self.assertFalse(palm(side,.45,depth=-.055).prayer)
+            self.assertFalse(palm(side,.45,up=-1).prayer)
+            self.assertFalse(palm(side,.45,width=.065,depth=0.).prayer)
+
     def test_spread_and_reassemble(self):
-        a=hand("--MRP","Left",.2)
-        self.tick(a,hand("--MRP"),count=5)
-        self.tick(a,hand("--MRP",x=.67),count=6)
+        self.tick(palm("Left",.46),palm("Right",.54),count=5)
+        self.tick(palm("Left",.40),palm("Right",.60),count=6)
         self.assertGreater(self.s.spread,.60)
-        self.tick(a,hand("--MRP",x=.52),count=6)
+        self.tick(palm("Left",.47),palm("Right",.53),count=6)
         self.assertLess(self.s.spread,.4)
         self.assertEqual(len(self.s.history),1)
         self.s.undo()
         self.assertEqual(self.s.spread,.38)
+
+    def test_quick_prayer_pull_and_reentry_to_compress(self):
+        self.tick(palm("Left",.46),palm("Right",.54))
+        self.tick(palm("Left",.32),palm("Right",.68),count=8)
+        self.assertGreater(self.s.spread,.95)
+        self.tick(count=10)
+        self.tick(palm("Left",.30),palm("Right",.70))
+        self.tick(palm("Left",.45),palm("Right",.55),count=8)
+        self.assertLess(self.s.spread,.30)
+        self.assertEqual(len(self.s.history),2)
+
+    def test_prayer_reacquires_after_occlusion(self):
+        self.tick(palm("Right",.5),count=5)
+        self.tick(palm("Left",.47),palm("Right",.53))
+        self.tick(palm("Left",.41),palm("Right",.59),count=6)
+        before=self.s.spread
+        self.tick(palm("Right",.5),count=3)
+        self.tick(palm("Left",.37),palm("Right",.63),count=5)
+        self.assertEqual(before,self.s.spread)
+        self.tick(palm("Left",.34),palm("Right",.66),count=5)
+        self.assertGreater(self.s.spread,before)
+        self.assertEqual(self.s.scale,1.)
+        self.assertEqual(len(self.s.history),1)
+
+    def test_prayer_uses_horizontal_separation_only(self):
+        self.tick(palm("Left",.4),palm("Right",.6),count=5)
+        self.tick(palm("Left",.46,.24),palm("Right",.66,.36),count=5)
+        self.assertFalse(self.s.history)
+        self.c.locked=True
+        self.tick(palm("Left",.35),palm("Right",.72),count=6)
+        self.assertFalse(self.s.history)
+
+    def test_no_assembly_change_from_pinches_or_flat_palms(self):
+        for mask in ("--MRP","TIMRP"):
+            self.tick(hand(mask,"Left",.45),hand(mask,x=.55),count=6)
+            self.tick(hand(mask,"Left",.39),hand(mask,x=.61),count=6)
+        self.assertFalse(self.s.history)
+
+    def test_mirrored_prayer_with_ambiguous_side_labels(self):
+        mirror=Mirror(True,True)
+        for gap in (.04,.07,.11,.14,.17):
+            self.tick(mirror.hand(palm("Left",.5-gap)),
+                      mirror.hand(palm("Left",.5+gap)))
+        self.assertGreater(self.s.spread,.70)
+        self.assertEqual(self.s.selected,0)
 
     def test_nested_rigid_transform_and_undo(self):
         s=self.s
@@ -233,12 +298,12 @@ class Trial(TestCase):
                 self.assertEqual(steps,[direction],(hz,direction))
 
     def test_brake_ends_separation_without_triggering_pan_or_zoom(self):
-        pinch=hand("--MRP","Left",.2)
-        self.tick(pinch,hand("--MRP"),count=6)
-        self.tick(pinch,hand("--MRP",x=.60))
+        self.tick(palm("Left",.46),palm("Right",.54),count=6)
+        self.tick(palm("Left",.40),palm("Right",.60))
         before=self.s.spread
-        self.tick(hand("-I---","Left"),hand("--MRP",x=.66),count=6)
-        self.tick(pinch,hand("--MRP",x=.48),count=10)
+        self.assertGreater(before,.38)
+        self.tick(hand("-I---","Left"),palm("Right",.66),count=6)
+        self.tick(palm("Left",.36),palm("Right",.64),count=10)
         self.assertEqual(before,self.s.spread)
         self.assertEqual(self.s.scale,1.)
         self.assertEqual(self.s.selected,0)

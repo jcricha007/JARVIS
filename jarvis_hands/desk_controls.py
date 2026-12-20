@@ -25,6 +25,8 @@ def pose(hand, pinching=False):
     # pinch from the thumb resting on top of a closed grip.
     if hand.gap < (.48 if pinching else .32) and any(c != "-" for c in hand.fingers[2:]):
         return "pinch"
+    if hand.prayer:
+        return "prayer"
     if hand.side == "Left" and hand.fingers[1:] == "IM--":
         return "swipe"
     if hand.fingers == "-I---" and hand.gap > .50:
@@ -106,6 +108,7 @@ class DeskControls:
     def __init__(self):
         self.swipe = Swipe()
         self.brake_until = -1.
+        self.last_pair = -1.
         self.locked = False
         self.last = None
         self.release_at = None
@@ -139,7 +142,13 @@ class DeskControls:
             return Action()
         dt = now-self.last if self.last is not None else 0.
         self.last = now
-        by_side = {h.side: h for h in hands}
+        # Two edge-on palms can get the same handedness label. Spacing
+        # depends only on positions. Never infer roles for other gestures.
+        if (len(hands)==2 and all(pose(h)=="prayer" for h in hands)
+                and hands[0].side == hands[1].side and abs(hands[0].x-hands[1].x) > .035):
+            by_side = dict(zip(("Left","Right"), sorted(hands,key=lambda h:h.x)))
+        else:
+            by_side = {h.side: h for h in hands}
         if (len(hands) != len(by_side) or set(by_side) - {"Left", "Right"} or
                 any(not all(isfinite(v) for v in (h.x, h.y, h.angle, h.gap, *(h.index or ()),
                                                    *(h.middle or ())))
@@ -171,7 +180,7 @@ class DeskControls:
             self.latched = False
         if self.wait_for_rest:
             self._clear()
-            if r not in ("absent", "open", "rest") or self.latched:
+            if r not in ("absent", "open", "rest", "prayer") or self.latched:
                 return Action("release")
             self.wait_for_rest = False
         if l == "swipe":
@@ -182,8 +191,19 @@ class DeskControls:
             if now-self.swipe.samples[-1][0] <= Swipe.GAP:
                 return Action("rest")
             self.swipe.clear()
+        pair = l == r == "prayer" and abs(left.y-right.y) < .14
+        if self.mode == "separate" and not pair and not self.locked:
+            # Touching hands can merge in the camera. Hold the assembly and
+            # reacquire from the new spacing without a jump or one-hand zoom.
+            if now-self.last_pair <= .22:
+                self.anchor = self.filtered = None
+                return Action("separate")
+            self._clear()
+        if "prayer" in (l,r) and not pair:
+            self._clear()
+            return Action("palms")
         # An edit cannot turn into camera motion if the support hand drops.
-        if r in ("rest", "open", "absent"):
+        if r in ("rest", "open", "absent", "prayer"):
             self.two_handed = False
         elif l != "absent":
             self.two_handed = True
@@ -197,8 +217,9 @@ class DeskControls:
             if r in ("pinch", "open") or right.fingers == "TI---" or self.mode == "zoom":
                 r = "pinch"
                 self.labels = l, r
-        if l == r == "pinch":
-            mode, target = "separate", (dist(xy(left), xy(right)),)
+        if pair:
+            self.last_pair = now
+            mode, target = "separate", (abs(left.x-right.x),)
         elif l == "open" and r in ("point", "grip"):
             mode = "move" if r == "point" else "turn"
             target = (right.index or xy(right)) if mode == "move" else (*xy(right), right.angle)
@@ -212,18 +233,21 @@ class DeskControls:
         if self.locked and mode in ("orbit", "pan", "zoom", "separate"):
             self._clear()
             return Action("locked")
-        if mode != self.mode:
+        if mode != self.mode or self.anchor is None:
             self.mode, self.started = mode, now
             self.anchor = self.filtered = target
             return Action(mode)
         age = now-self.started
-        if age < .075 and mode != "zoom":
+        if age < .075 and mode not in ("zoom","separate"):
             self.anchor = self.filtered = target
             return Action(mode)
         diff = [u-v for u, v in zip(target, self.filtered)]
         if len(diff) == 3:
             diff[2] = (diff[2]+180)%360-180
-        if (mode != "zoom" and hypot(*diff[:2]) > .18) or (len(diff)==3 and abs(diff[2]) > 55):
+        # Both palms can move at once, so their combined travel can reach
+        # twice the jump limit used for a single hand.
+        jump_limit = .36 if mode == "separate" else .18
+        if (mode != "zoom" and hypot(*diff[:2]) > jump_limit) or (len(diff)==3 and abs(diff[2]) > 55):
             self.anchor = self.filtered = target
             return Action(mode)
         alpha = 1-exp(-dt/.045)

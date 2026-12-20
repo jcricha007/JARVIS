@@ -48,7 +48,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     def label(x,y,text,color=INK,size=.53):
         cv2.putText(img,text,(x,y),cv2.FONT_HERSHEY_SIMPLEX,size,color,1,cv2.LINE_AA)
 
-    label(22,44,"JARVIS   /   Desk 0.7",GREEN,.68)
+    label(22,44,"JARVIS   /   Desk 0.8",GREEN,.68)
     label(324,43,"Camera locked" if controls.locked else "Camera free",
           AMBER if controls.locked else DIM,.58)
     label(588,43,f"Zoom {scene.scale:.2f}x     Exploded {scene.spread:.0%}")
@@ -71,6 +71,9 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     label(18,622,"< Prev         Next >",DIM,.52)
     h,w = frame.shape[:2]
     preview = cv2.resize(frame,(324,182))
+    if action.name=="separate" and controls.anchor is not None and len(hands)==2:
+        points = [(int(324*hand.x),int(182*hand.y*w/h)) for hand in hands]
+        cv2.line(preview,*points,GREEN,2,cv2.LINE_AA)
     for hand in hands:
         x,y = int(324*hand.x), int(182*hand.y*w/h)
         cv2.circle(preview,(x,y),7,GREEN,-1)
@@ -90,8 +93,10 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     labels = {"locking":"Hold to toggle lock", "release":"Relax hands", "rest":"Ready",
               "locked":"Camera locked", "choose":"Swipe to select", "chosen":"Selected",
               "move":"Move", "turn":"Turn", "pan":"Pan view", "orbit":"Rotate view",
-              "zoom":"Zoom", "separate":"Adjust spacing", "unclear":"Show both palms"}
-    labels["brake"] = "Paused"
+              "zoom":"Zoom", "brake":"Paused", "palms":"Align upright palms",
+              "unclear":"Show both palms"}
+    if name=="separate":
+        labels[name] = "Spread or close" if controls.anchor is not None else "Show both palms"
     label(934,346,labels[name],AMBER if name=="brake" else GREEN,.69)
     if name=="brake":
         cv2.rectangle(img,(432,84),(727,121),BG,-1)
@@ -100,7 +105,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
         label(270,646,"Controls changed for this session only",AMBER)
     label(934,378,"Target   "+scene.target.name)
     guide = (("pan","Right index to pan"),("orbit","Right fist to drag and twist"),
-             ("zoom","Open / close pinch to zoom"),("separate","Two pinches to separate"),
+             ("zoom","Open / close pinch to zoom"),("separate","Prayer hands to explode"),
              ("move","Left palm + index to move"),("turn","Left palm + fist to turn"),
              ("brake","Left index to pause"),("locking","Left fist to toggle lock"))
     for i,(key,text) in enumerate(guide):
