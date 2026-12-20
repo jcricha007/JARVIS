@@ -9,7 +9,8 @@ import numpy as np
 
 from queue import Empty
 
-from .desk_controls import DeskControls, Action
+from .desk_controls import DeskControls
+from .desk_setup import SetupScreen
 from .desk_camera import Pipeline, Rate, Mirror, Calibrate
 from .desk_scene import Scene
 
@@ -44,7 +45,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     def label(x,y,text,color=INK,size=.53):
         cv2.putText(img,text,(x,y),cv2.FONT_HERSHEY_SIMPLEX,size,color,1,cv2.LINE_AA)
 
-    label(22,44,"JARVIS   /   Desk 0.4",GREEN,.68)
+    label(22,44,"JARVIS   /   Desk 0.5",GREEN,.68)
     label(324,43,"Camera locked" if controls.locked else "Camera free",
           AMBER if controls.locked else DIM,.58)
     label(588,43,f"Zoom {scene.scale:.2f}x     Exploded {scene.spread:.0%}")
@@ -78,15 +79,6 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     l,r = controls.labels
     label(934,301,f"L  {l}     R  {r}",DIM)
     name = action.name
-    if name == "calibrate":
-        label(934,350,"Check camera direction",AMBER,.69)
-        label(934,398,"Show only your RIGHT hand.")
-        label(934,433,"Start near the center.")
-        label(934,468,"Move it to your RIGHT.")
-        label(934,531,"Keep your palm in view.",DIM)
-        label(934,579,"S   Skip calibration",DIM)
-        label(18,698,"Q   Quit",DIM)
-        return img
     labels = {"locking":"Hold to toggle lock", "release":"Relax hands", "rest":"Ready",
               "locked":"Camera locked", "choose":"Swipe to select", "chosen":"Selected",
               "move":"Move", "turn":"Turn", "pan":"Pan view", "orbit":"Rotate view",
@@ -112,14 +104,18 @@ def main():
     from .vision import camera, detector, detect
     settings = path.parent / f"desk-direction-{args.camera}.json"
     mirror = Mirror.load(settings)
-    calibration = None if mirror else Calibrate()
-    mirror = mirror or Mirror()
+    calibrated = mirror is not None
+    mirror = mirror or Mirror.load(settings,legacy=True) or Mirror()
+    calibration = None if calibrated else Calibrate(mirror)
+    setup = SetupScreen()
     controls, scene, cache = DeskControls(), Scene(), {}
     name = "JARVIS Desk"
     rate = Rate()
     with detector() as engine:
-        cap = camera(args.camera,1280,mjpg=True)
         try:
+            cv2.namedWindow(name,cv2.WINDOW_AUTOSIZE)
+            cv2.setMouseCallback(name,setup.mouse)
+            cap = camera(args.camera,1280,mjpg=True)
             with Pipeline(cap,engine,detect) as pipe:
                 last_result = time.monotonic()
                 while True:
@@ -135,36 +131,60 @@ def main():
                         frame,raw,now,cam_rate = sample
                         last_result = time.monotonic()
                         fps = rate.tick(last_result)
+                        fresh = last_result-now < .20
                         if calibration is not None:
-                            action = Action("calibrate")
-                            result = calibration.observe(raw,now)
-                            if result is not None:
-                                mirror = result
-                                mirror.save(settings)
-                                calibration = None
-                                controls.wait_for_rest = True
+                            if fresh:
+                                calibration.observe(raw,now)
+                            image = setup.render(calibration,frame,raw,args.camera)
                         else:
-                            action = None
-                        hands = [mirror.hand(h) for h in raw]
-                        if action is None:
-                            action = controls.update(hands if last_result-now < .20 else [], now)
-                        if mirror.reflect:
-                            frame = cv2.flip(frame,1)
-                        if action.x or action.y or action.twist or action.step:
-                            cache.clear()
-                        scene.apply(action)
-                        cv2.imshow(name,frame_image(scene,controls,action,frame,hands,fps,cam_rate,cache))
+                            hands = [mirror.hand(h) for h in raw]
+                            action = controls.update(hands if fresh else [], now)
+                            if mirror.reflect:
+                                frame = cv2.flip(frame,1)
+                            if action.x or action.y or action.twist or action.step:
+                                cache.clear()
+                            scene.apply(action)
+                            image = frame_image(scene,controls,action,frame,hands,fps,cam_rate,cache)
+                        cv2.imshow(name,image)
                         if cv2.getWindowProperty(name,cv2.WND_PROP_VISIBLE)<1:
                             break
-                    key = cv2.waitKey(1)&255
-                    if key in (27,ord("q")):
+                    key = setup.key(cv2.waitKey(1)&255)
+                    if key == ord("q") or (key == 27 and calibration is None):
                         break
                     if key == ord("c"):
-                        calibration = Calibrate()
-                    if key in (ord("m"),ord("h")) or (key == ord("s") and calibration):
-                        mirror = Mirror(mirror.reflect ^ (key==ord("m")),mirror.swap ^ (key==ord("h")))
-                        mirror.save(settings)
+                        calibration = Calibrate(mirror)
+                        setup.still = None
+                        setup.buttons.clear()
+                        continue
+                    if calibration is not None:
+                        if key in (ord("l"),ord("r"),ord("L"),ord("R")):
+                            calibration.assign("Left" if chr(key).lower()=="l" else "Right")
+                            continue
+                        if key == ord("m") and calibration.stage=="review":
+                            calibration.reflect = not calibration.reflect
+                            continue
+                        if key in (10,13) and calibration.stage=="review":
+                            try:
+                                mirror = calibration.save(settings)
+                                calibrated = True
+                            except OSError:
+                                calibration.message = "Save failed. Check folder permissions."
+                                continue
+                        elif key != 27:
+                            continue
                         calibration = None
+                        setup.buttons.clear()
+                        setup.still = None
+                        lock = controls.locked
+                        controls = DeskControls()
+                        controls.locked = lock
+                        controls.wait_for_rest = True
+                        scene.active = None
+                        continue
+                    if key in (ord("m"),ord("h")):
+                        mirror = Mirror(mirror.reflect ^ (key==ord("m")),mirror.swap ^ (key==ord("h")))
+                        if calibrated:
+                            mirror.save(settings)
                         lock = controls.locked
                         controls = DeskControls()
                         controls.locked = lock

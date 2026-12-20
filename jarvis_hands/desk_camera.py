@@ -2,6 +2,8 @@
 from collections import deque
 from dataclasses import dataclass, replace
 import json
+import os
+import tempfile
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Thread
@@ -25,42 +27,111 @@ class Mirror:
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps([self.reflect,self.swap]),encoding="ascii")
+        data = {"version": 2, "reflect": self.reflect, "swap": self.swap}
+        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False,mode="w",encoding="ascii") as f:
+            json.dump(data,f)
+        try:
+            os.replace(f.name,path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, *, legacy=False):
         try:
-            values = json.loads(Path(path).read_text(encoding="ascii"))
-            if type(values) is list and len(values)==2 and all(type(v) is bool for v in values):
-                return cls(*values)
-        except (OSError, ValueError):
+            data = json.loads(Path(path).read_text(encoding="ascii"))
+            if legacy and type(data) is list and len(data)==2 and all(type(v) is bool for v in data):
+                return cls(*data)
+            if (isinstance(data,dict) and data.get("version")==2 and
+                    all(type(data.get(k)) is bool for k in ("reflect","swap"))):
+                return cls(data["reflect"],data["swap"])
+        except (OSError,ValueError):
             pass
         return None
 
 
 class Calibrate:
-    """User moves only the physical right hand to their right."""
-    def __init__(self):
-        self.track = deque(maxlen=50)
+    """Two explicit assignments. Keep the active settings intact until Save."""
+    def __init__(self, previous=None):
+        self.reflect = previous.reflect if previous else False
+        self.bindings = {}
+        self.stage = "capture"
+        self.track = deque(maxlen=120)
+        self.candidate = None
+        self.progress = 0.
+        self.message = ""
+        self.empty_since = None
+        self.previous_time = None
+
+    @property
+    def remaining(self):
+        return next((s for s in ("Left","Right") if s not in self.bindings.values()),None)
+
+    @property
+    def preview(self):
+        return Mirror(self.reflect,self.bindings.get("Left")=="Right")
 
     def observe(self, hands, now):
-        q = self.track
+        if self.stage in ("review","assign"):
+            return
+        if self.previous_time is not None and not 0 < now-self.previous_time <= .20:
+            self.track.clear()
+            self.empty_since = None
+        self.previous_time = now
+        if self.stage == "clear":
+            if hands:
+                self.empty_since = None
+            elif self.empty_since is None:
+                self.empty_since = now
+            elif now-self.empty_since >= .28:
+                self.stage = "capture"
+                self.message = ""
+            return
         if len(hands)!=1 or hands[0].side not in ("Left","Right"):
+            self.track.clear()
+            self.progress = 0.
+            self.message = "Show only one hand" if hands else "Waiting for a hand"
+            return
+        hand = hands[0]
+        q = self.track
+        if q and abs(hand.x-q[0][1])+abs(hand.y-q[0][2]) > .095:
             q.clear()
-            return None
-        h = hands[0]
-        if q and (now-q[-1][0]>.18 or abs(h.x-q[-1][1])>.18):
-            q.clear()
-        q.append((now,h.x,h.y,h.side))
-        if len(q)<6 or now-q[0][0]<.15:
-            return None
-        dx = h.x-q[0][1]
-        if abs(dx)<.11 or abs(h.y-q[0][2])>abs(dx):
-            return None
-        votes = sum(v[3]=="Left" for v in q)/len(q)
-        if .25<votes<.75:
-            return None
-        return Mirror(dx<0, votes>=.75)
+        q.append((now,hand.x,hand.y,hand.side))
+        while now-q[0][0]>.75:
+            q.popleft()
+        self.progress = min(1., (now-q[0][0])/.50, len(q)/6)
+        self.message = "Hold steady"
+        if self.progress < 1.:
+            return
+        votes = sum(t[3]=="Left" for t in q)/len(q)
+        if .20 < votes < .80:
+            self.message = "Turn your palm toward the camera"
+            return
+        raw = "Left" if votes>=.80 else "Right"
+        if raw in self.bindings:
+            self.message = "Same hand detected. Try the other."
+            return
+        self.candidate = raw
+        self.stage = "assign"
+        self.message = ""
+
+    def assign(self, physical):
+        if (self.stage!="assign" or physical not in ("Left","Right") or
+                physical in self.bindings.values()):
+            return False
+        self.bindings[self.candidate] = physical
+        self.stage = "review" if len(self.bindings)==2 else "clear"
+        self.candidate = None
+        self.track.clear()
+        self.progress = 0.
+        self.message = ""
+        return True
+
+    def save(self,path):
+        if self.stage != "review" or len(self.bindings)!=2:
+            raise ValueError("Both hands must be assigned first")
+        result = self.preview
+        result.save(path)
+        return result
 
 
 class Rate:

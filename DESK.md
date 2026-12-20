@@ -1,4 +1,4 @@
-# JARVIS Desk 0.4 trial
+# JARVIS Desk 0.5 trial
 
 This opt-in webcam demo explores camera and assembly controls. The standard demo and stream protocol are unchanged. This trial has no connection to your CAD files.
 
@@ -12,9 +12,19 @@ Close the original demo. From the trial checkout, use the existing JARVIS enviro
 
 The trial reads your saved camera index. Add --camera 1 to override it. Adjust the camera so both hands fit while your elbows rest on the desk. Use small movements. The mirrored preview shows the detected hand sides and poses.
 
-## Camera direction and performance
+## Assign your hands
 
-The first run asks for one motion. Hold **only your right hand** near the center, then move it to your physical right by roughly a hand width. Keep it visible. Lower the hand once the controls appear. Desk saves independent horizontal direction and hand-label corrections per camera index. It stores two flags only, no frames. Press C to repeat, S to skip, M to toggle horizontal direction, or H to swap hand labels. If a rightward movement goes left use M. If the marker says L on your right hand use H.
+Desk opens setup automatically for a new camera index or a profile from 0.4. Press **C** anytime to start over. The model stays still throughout setup.
+
+1. Show either hand by itself, palm toward the camera. Hold still for half a second until the picture freezes.
+2. Click **Left** or **Right**, or press **L** or **R**, according to the hand you raised. You can lower it before choosing.
+3. Keep both hands out of view until prompted. Show the other hand, then confirm its label. If Desk sees the same hand twice, face your other palm squarely toward the lens.
+4. Check the live labels. Move right and press **M** if the preview moves left. This flips horizontal motion without changing the hand labels. Use **C** to redo incorrect assignments.
+5. Click **Save and continue** or press **Enter**, then lower both hands before starting a gesture. **Esc** cancels setup and keeps the previous settings.
+
+Desk saves only the hand and mirror settings per camera index, with no photos or video. In the model view, **M** flips horizontal motion and **H** swaps hand labels. These changes persist only after setup has been completed for that camera.
+
+## Camera performance
 
 Desk requests 1280 × 720 at 30 fps and Windows MJPG, then tracks a 640-pixel-wide frame. Capture, inference and drawing run concurrently, retaining only the latest sample at each stage. The two counters show measured input and displayed tracking rates, averaged over up to 30 intervals. Camera rate can vary with lighting and the device. If capture is close to 30 but tracking falls behind, check CPU load.
 

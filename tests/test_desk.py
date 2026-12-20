@@ -1,4 +1,7 @@
 from unittest import TestCase
+from unittest.mock import patch
+import cv2
+from jarvis_hands import desk
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -156,33 +159,105 @@ class Trial(TestCase):
         self.tick(hand("-I---","Left",.12))
         self.assertEqual(self.s.selected,0)
 
-    def test_mirror_calibration_both_axes_of_error(self):
-        for sign in (-1,1):
-            for side in ("Left","Right"):
-                c=Calibrate()
-                start=hand("-I---",side,.5)
-                for i in range(7):
-                    end=hand("-I---",side,.5+.022*i*sign)
-                    m=c.observe([end],i*.033)
-                self.assertEqual(m,Mirror(sign<0,side=="Left"))
-                self.assertEqual(m.hand(end).side,"Right")
-                self.assertGreater(m.hand(end).index[0],m.hand(start).index[0])
-                self.assertEqual(m.hand(end).y,end.y)
-                with TemporaryDirectory() as d:
-                    path=Path(d)/"direction.json"
-                    m.save(path)
-                    self.assertEqual(Mirror.load(path),m)
+    def observe(self,c,hands,count=17):
+        for _ in range(count):
+            self.t += .04
+            c.observe(hands,self.t)
+
+    def test_either_order_with_independent_label_and_direction_corrections(self):
+        for first,second in (("Left","Right"),("Right","Left")):
+            for swap in (False,True):
+                for reflect in (False,True):
+                    c=Calibrate(Mirror(reflect))
+                    a=hand("TIMRP",second if swap else first)
+                    b=hand("TIMRP",first if swap else second)
+                    self.observe(c,[a])
+                    self.observe(c,[b])  # Assignment uses the frozen sample
+                    self.assertTrue(c.assign(first))
+                    self.observe(c,[b])
+                    self.assertEqual(c.stage,"clear")
+                    self.observe(c,[])
+                    self.observe(c,[a])
+                    self.assertEqual(c.stage,"capture")
+                    self.observe(c,[])
+                    self.observe(c,[b])
+                    self.assertFalse(c.assign(first))
+                    self.assertTrue(c.assign(second))
+                    self.assertEqual(c.stage,"review")
+                    self.assertEqual(c.preview,Mirror(reflect,swap))
+                    self.assertEqual(c.preview.hand(a).side,first)
+                    self.assertEqual(c.preview.hand(b).side,second)
+                    with TemporaryDirectory() as d:
+                        path=Path(d)/"direction.json"
+                        c.save(path)
+                        self.assertEqual(Mirror.load(path),c.preview)
 
     def test_reflected_twist(self):
         a=Mirror(True).hand(hand("-----",angle=35.))
         b=Mirror(True).hand(hand("-----",angle=52.))
         self.assertAlmostEqual(b.angle-a.angle,-17.)
 
-    def test_calibration_requires_one_deliberate_hand(self):
+    def test_calibration_requires_one_stable_hand(self):
         c=Calibrate()
-        for i in range(18):
-            self.assertIsNone(c.observe([self.left],.033*i))
-        self.assertIsNone(c.observe([self.left,self.stop],.7))
+        self.observe(c,[self.left,hand("TIMRP")])
+        self.assertFalse(c.assign("Left"))
+        for i in range(30):
+            self.observe(c,[self.left if i%2 else replace(self.left,side="Right")],1)
+        self.assertEqual(c.stage,"capture")
+        self.observe(c,[])
+        self.observe(c,[self.left],9)
+        self.t+=1
+        self.observe(c,[self.left],9)
+        self.assertEqual(c.stage,"capture")
+        self.observe(c,[self.left])
+        self.assertTrue(c.assign("Left"))
+        with TemporaryDirectory() as d:
+            path=Path(d)/"direction.json"
+            Mirror(True).save(path)
+            with self.assertRaises(ValueError):
+                c.save(path)
+            self.assertEqual(Mirror.load(path),Mirror(True))
+
+    def run_desk(self,folder,events):
+        frame=np.zeros((360,640,3),np.uint8)
+        events=iter(events)
+        def sample(timeout):
+            hands,key=next(events)
+            self.t+=.04
+            clock.monotonic.return_value=self.t
+            def respond(delay):
+                if isinstance(key,tuple):
+                    register.call_args.args[1](cv2.EVENT_LBUTTONDOWN,*key,0,None)
+                    return -1
+                return key
+            wait.side_effect=respond
+            return frame,hands,self.t,30
+        with (patch.dict("os.environ",LOCALAPPDATA=folder),
+              patch("sys.argv",["desk","--camera","2"]),
+              patch("jarvis_hands.vision.camera"),patch("jarvis_hands.vision.detector"),
+              patch.object(desk,"Pipeline") as pipeline,patch.object(desk,"time") as clock,
+              patch("cv2.namedWindow"),patch("cv2.setMouseCallback") as register,
+              patch("cv2.imshow"),patch("cv2.getWindowProperty",return_value=1),
+              patch("cv2.waitKey") as wait,patch("cv2.destroyAllWindows")):
+            pipeline.return_value.__enter__.return_value.results.get.side_effect=sample
+            desk.main()
+
+    def test_setup_in_app_migration_click_keyboard_save_and_cancel(self):
+        with TemporaryDirectory() as d:
+            path=Path(d)/"JARVIS"/"desk-direction-2.json"
+            path.parent.mkdir()
+            path.write_text("[false, false]")
+            self.assertIsNone(Mirror.load(path))
+            self.assertEqual(Mirror.load(path,legacy=True),Mirror())
+            both=[self.left,hand("TIMRP")]
+            setup=([([self.left],-1)]*16+[([],(1100,440))]+[([],-1)]*10+
+                   [([both[1]],-1)]*16+[([],ord("l"))]+[(both,ord("m"))])
+            self.run_desk(d,setup+[(both,27),([],ord("q"))])
+            self.assertEqual(path.read_text(),"[false, false]")
+            self.run_desk(d,setup+[(both,13),([],ord("q"))])
+            self.assertEqual(Mirror.load(path),Mirror(True,True))
+            self.run_desk(d,[([],ord("c"))]+setup+[(both,27),([],ord("q"))])
+            self.assertEqual(Mirror.load(path),Mirror(True,True))
 
     def test_latest_and_fps(self):
         q=Queue(1)
