@@ -1,4 +1,9 @@
 from unittest import TestCase
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from queue import Queue
+from jarvis_hands.desk_camera import Calibrate, Mirror, latest, Rate
 import numpy as np
 
 from jarvis_hands import Hand
@@ -27,11 +32,11 @@ class Trial(TestCase):
         return action
 
     def test_one_hand(self):
-        self.tick(hand("-I---"), count=5)
-        self.tick(hand("-I---",y=.22))
-        self.assertGreater(self.s.scale,1.)
         self.tick(hand("--MRP"),count=5)
-        self.tick(hand("--MRP",x=.61,y=.26))
+        self.tick(hand("TIMRP"))
+        self.assertGreater(self.s.scale,1.)
+        self.tick(hand("-I---"), count=5)
+        self.tick(replace(hand("-I---"), index=(.61,.26)))
         self.assertGreater(self.s.pan[0],0.)
         self.assertLess(self.s.pan[1],0.)
         self.tick(hand("-----"),count=5)
@@ -53,10 +58,10 @@ class Trial(TestCase):
         self.assertTrue(self.c.locked)
         self.tick(count=12)
         self.s.selected=2
-        self.tick(hand("--MRP"),count=5)
-        self.tick(hand("--MRP",x=.6))
-        self.tick(self.left,hand("--MRP"),count=5)
-        self.tick(self.left,hand("--MRP",x=.6))
+        self.tick(hand("-I---"),count=5)
+        self.tick(hand("-I---",x=.6))
+        self.tick(self.left,hand("-I---"),count=5)
+        self.tick(self.left,hand("-I---",x=.6))
         np.testing.assert_array_equal(self.s.pan,[0.,0.])
         self.assertGreater(np.linalg.norm(self.s.target.local[:3,3]),0.)
         self.tick(self.stop,count=16)
@@ -116,3 +121,87 @@ class Trial(TestCase):
         _,highlight=self.s.faces()
         changed=np.any(neutral!=highlight,axis=1)
         self.assertEqual(changed.sum(),len(self.s.target.vertices))
+
+    def test_pinch_uses_gap_and_can_reverse(self):
+        self.tick(hand("TI---"),count=4)
+        self.tick(hand("--MRP"),count=6)
+        minimum=self.s.scale
+        self.assertLess(minimum,1.)
+        self.tick(hand("TIMRP"),count=7)
+        self.assertGreater(self.s.scale,minimum)
+        np.testing.assert_array_equal(self.s.pan,[0.,0.])
+
+    def test_short_swipe_with_missing_detection(self):
+        self.tick(hand("-I---","Left",.28))
+        self.tick(hand("-I---","Left",.30))
+        self.tick()
+        self.tick(hand("-I---","Left",.34))
+        self.assertEqual(self.s.selected,1)
+        self.tick(hand("-I---","Left",.25),count=2)
+        self.assertEqual(self.s.selected,1)
+
+    def test_swipe_pause_rearms(self):
+        for x in (.2,.235,.27):
+            self.tick(hand("-I---","Left",x))
+        self.tick(hand("-I---","Left",.27),count=10)
+        for x in (.29,.32,.35):
+            self.tick(hand("-I---","Left",x))
+        self.assertEqual(self.s.selected,2)
+
+    def test_drift_vertical_and_teleport_do_not_select(self):
+        for i in range(40):
+            self.tick(hand("-I---","Left",.3+i*.002,.30))
+        for i in range(6):
+            self.tick(hand("-I---","Left",.38+i*.014,.3+i*.04))
+        self.tick(hand("-I---","Left",.12))
+        self.assertEqual(self.s.selected,0)
+
+    def test_mirror_calibration_both_axes_of_error(self):
+        for sign in (-1,1):
+            for side in ("Left","Right"):
+                c=Calibrate()
+                start=hand("-I---",side,.5)
+                for i in range(7):
+                    end=hand("-I---",side,.5+.022*i*sign)
+                    m=c.observe([end],i*.033)
+                self.assertEqual(m,Mirror(sign<0,side=="Left"))
+                self.assertEqual(m.hand(end).side,"Right")
+                self.assertGreater(m.hand(end).index[0],m.hand(start).index[0])
+                self.assertEqual(m.hand(end).y,end.y)
+                with TemporaryDirectory() as d:
+                    path=Path(d)/"direction.json"
+                    m.save(path)
+                    self.assertEqual(Mirror.load(path),m)
+
+    def test_reflected_twist(self):
+        a=Mirror(True).hand(hand("-----",angle=35.))
+        b=Mirror(True).hand(hand("-----",angle=52.))
+        self.assertAlmostEqual(b.angle-a.angle,-17.)
+
+    def test_calibration_requires_one_deliberate_hand(self):
+        c=Calibrate()
+        for i in range(18):
+            self.assertIsNone(c.observe([self.left],.033*i))
+        self.assertIsNone(c.observe([self.left,self.stop],.7))
+
+    def test_latest_and_fps(self):
+        q=Queue(1)
+        latest(q,1)
+        latest(q,2)
+        self.assertEqual(q.get_nowait(),2)
+        r=Rate()
+        for i in range(40):
+            fps=r.tick(i/30)
+        self.assertAlmostEqual(fps,30.)
+
+    def test_zoom_out_from_open_palm(self):
+        self.tick(hand("TIMRP"),count=6)
+        self.tick(hand("--MRP"),count=5)
+        self.assertLess(self.s.scale,.8)
+
+    def test_mirrored_left_swipe_selects_next(self):
+        m = Mirror(True,True)
+        for x in (.7,.67,.64,.61):
+            self.tick(m.hand(hand("-I---","Right",x)))
+        self.assertEqual(self.s.selected,1)
+        np.testing.assert_array_equal(self.s.pan,[0.,0.])

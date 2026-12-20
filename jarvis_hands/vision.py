@@ -56,7 +56,7 @@ def detect(engine, frame, timestamp_ms):
     return hands, result.hand_landmarks
 
 
-def camera(index, width):
+def camera(index, width, *, mjpg=False):
     cap = cv2.VideoCapture(index, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
     if not cap.isOpened() and os.name == "nt":
         cap.release()
@@ -65,6 +65,8 @@ def camera(index, width):
         cap.release()
         raise RuntimeError(f"Can't open camera {index}. Check camera permissions, "
                            "close other camera apps or try another index.")
+    if mjpg and os.name == "nt":
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, width*9//16)
     cap.set(cv2.CAP_PROP_FPS, 30)
