@@ -6,7 +6,9 @@ import sys
 import threading
 import time
 
-from .gestures import Controller
+from pathlib import Path
+from .session import Session
+from .worker import legacy
 
 
 def emit(**fields):
@@ -27,58 +29,48 @@ def run(args):
         with detector():
             print("Hand detector ready")
         return
-    demo = None
     if args.command == "demo":
-        from .demo import Demo
-        demo = Demo()
-    control = Controller(args.pinch, args.gain)
-    paused = False
-    name = "JARVIS"
+        from .desk import main as desktop
+        return desktop(["--camera",str(args.camera)])
+    from .desk_camera import Mirror
+    control = Session(Mirror.load(args.base/f"desk-direction-{args.camera}.json"),args.gain,args.pinch)
     with detector() as engine:
-        cap = camera(args.camera, args.width)
+        cap = camera(args.camera,args.width,mjpg=True)
         try:
-            prev, stamp, fps = time.monotonic(), -1, 0
+            stamp = -1
             while True:
                 ok, frame = cap.read()
                 now = time.monotonic()
                 if not ok or frame is None:
                     raise RuntimeError("Camera disconnected or returned no image.")
-                stamp = max(stamp+1, int(now*1000))
-                frame = cv2.flip(frame, 1)
-                hands, points = detect(engine, frame, stamp)
-                motion = control.update([], now) if paused else control.update(hands, now)
-                if demo is None:
-                    emit(t=now, **asdict(motion))
-                    continue
-                fps = .85*fps + .15/max(.001, now-prev)
-                prev = now
-                demo.move(motion)
-                image = demo.render(frame, points, "paused" if paused else motion.mode, fps, hands)
-                cv2.imshow(name, image)
-                key = cv2.waitKey(1) & 255
-                if key in (27, ord("q")) or cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1:
-                    break
-                if key == 32:
-                    paused = not paused
-                    control.reset()
-                if key == ord("r"):
-                    demo.reset()
-                    control.reset()
+                stamp = max(stamp+1,int(now*1000))
+                h,w = frame.shape[:2]
+                if w>640:
+                    frame=cv2.resize(frame,(640,round(640*h/w)))
+                hands,_=detect(engine,cv2.flip(frame,1),stamp)
+                action=control.update(hands,now,time.monotonic())
+                emit(t=now,**asdict(legacy(action,control.controls.locked)))
         finally:
             cap.release()
-            if demo:
-                cv2.destroyAllWindows()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Local hand navigation")
     parser.add_argument("command", choices=("setup", "demo", "stream"), nargs="?", default="demo")
-    parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--camera", type=int)
     parser.add_argument("--width", type=int, choices=(1280, 1920), default=1280)
     parser.add_argument("--pinch", type=float, default=.32)
     parser.add_argument("--gain", type=float, default=1.)
     parser.add_argument("--parent-pipe", action="store_true", help="Exit when stdin closes")
     args = parser.parse_args()
+    args.base = Path(os.environ.get("LOCALAPPDATA") or Path.home()/".cache")/"JARVIS"
+    if args.camera is None:
+        try:
+            args.camera = int((args.base/"camera.txt").read_text().strip())
+        except (OSError,ValueError):
+            args.camera = 0
+    if not 0<=args.camera<=31 or not .2<=args.gain<=3 or not .15<=args.pinch<=.6:
+        parser.error("Invalid camera, gain or pinch")
     if args.command == "stream" and args.parent_pipe:
         threading.Thread(target=watch_pipe, daemon=True).start()
     try:

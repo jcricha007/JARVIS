@@ -108,6 +108,8 @@ class Scene:
 
     def apply(self, action):
         name = action.name
+        if name=="gap":
+            return
         if action.step:
             self.selected = (self.selected+action.step) % len(self.nodes)
         if name != self.active:

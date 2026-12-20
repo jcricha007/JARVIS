@@ -25,6 +25,9 @@ class Hand:
     prayer: bool = False
     palm_size: float = 0.  # projected palm span in image widths
 
+    confidence: float = 1.  # handedness score, not a gesture probability
+    landmarks: tuple = ()
+
     @property
     def pointing(self):
         return self.fingers == "-I---" and self.gap > .50
@@ -38,7 +41,7 @@ class Hand:
         return self.fingers in ("-----", "T----")
 
     @classmethod
-    def measure(cls, landmarks, aspect, world=None, side=""):
+    def measure(cls, landmarks, aspect, world=None, side="", confidence=1.):
         points = [(p.x, p.y/aspect) for p in landmarks]
         p = ([(a.x, a.y, a.z) for a in world] if world else
              [(x, y, getattr(a, "z", 0.)) for (x, y), a in zip(points, landmarks)])
@@ -78,7 +81,7 @@ class Hand:
                   and rise > .78 * reach and reach > 1.25 * size
                   and (depth_ratio > .50 or (narrow and depth_ratio > -.20)))
         return cls(x, y, gap, three, forward, angle, side, fingers,
-                   points[8], points[12], prayer, size)
+                   points[8], points[12], prayer, size, confidence, tuple(points))
 
 
 @dataclass(frozen=True)
