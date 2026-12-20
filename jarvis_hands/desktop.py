@@ -14,6 +14,7 @@ from .desk_camera import Mirror, Rate
 from .session import Session
 from .settings import Profile, config_dir, camera_index, logger
 from .capture import CameraFeed
+from .qualification import Qualification
 
 APP_VERSION="0.1.0-rc1"
 GESTURES={
@@ -116,6 +117,10 @@ class Window(QMainWindow):
         self.master.setChecked(True)
         self.settings_button=button(head,"Settings",self.settings)
         self.overlay_button=button(head,"Compact",self.overlay)
+        self.check=label("","alert")
+        self.check.setWordWrap(True)
+        page.addWidget(self.check)
+        self.check.hide()
         middle=row(page,12)
         def panel(width):
             frame=QFrame()
@@ -210,6 +215,7 @@ class Window(QMainWindow):
                        ("P",self.toggle_precision),("D",self.enable),("Q",self.close),
                        ("Esc",self.close),("Tab",self.overlay)):
             self.shortcut(key,fn)
+        self.shortcut("N",self.start_check)
         self.apply_profile()
         self.sync()
         self.timer=QTimer(self)
@@ -217,6 +223,11 @@ class Window(QMainWindow):
         if connect:
             self.restart()
             self.timer.start(8)
+
+    def start_check(self):
+        if self.stats:
+            self.stats.begin()
+            self.check.setText(self.stats.prompt())
 
     def shortcut(self,key,fn):
         shortcut=QShortcut(QKeySequence(key),self)
@@ -344,10 +355,18 @@ class Window(QMainWindow):
         if a.name=="rotate":
             msg="Full assembly   /   Open both fists to release"
         self.hint.setText(msg)
+        if self.stats and (a.step or a.x or a.y or a.twist):
+            self.view.repaint()
         age=(time.monotonic()-stamp)*1000
         self.telemetry.setText(f"Camera {self.camera}    /    {rate:.0f} fps    /    Tracking {fps:.0f} fps    /    {age:.0f} ms")
         if self.stats is not None:
-            self.stats.record(stamp,a,age,len(s.hands))
+            try:
+                self.stats.record(stamp,a,age,len(s.hands),rate,s.controls.locked)
+                self.check.setText(self.stats.prompt())
+            except OSError as exc:
+                self.check.setText("Report save failed. Check the local JARVIS folder.")
+                logger().error("Report save failed %s",exc)
+                self.stats=None
 
     def save(self):
         try:
@@ -404,6 +423,9 @@ class Window(QMainWindow):
             if dialog.exec():
                 changed=index.value()!=self.camera
                 self.camera=index.value()
+                if self.stats and changed:
+                    self.stats=Qualification(self.camera,self.stats.mode,self.stats.output)
+                    self.check.setText(self.stats.prompt())
                 p=Profile.load(self.camera) if changed else self.profile
                 for k,w in checks.items():
                     setattr(p,k,w.isChecked())
@@ -441,6 +463,8 @@ class Window(QMainWindow):
                 self.retry.show()
             return
         if isinstance(data,Exception):
+            if self.stats:
+                self.stats.failures+=1
             self.status.setText("Camera offline")
             self.preview.setText("Retrying automatically")
             self.detected.setText("")
@@ -455,7 +479,10 @@ class Window(QMainWindow):
         if self.feed:
             self.feed.close()
         if self.stats:
-            self.stats.finish()
+            try:
+                self.stats.finish()
+            except OSError as exc:
+                logger().error("Cannot save desktop report %s",exc)
         super().closeEvent(event)
 
 
@@ -463,8 +490,14 @@ def main(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument("--camera",type=int,choices=range(32),default=camera_index())
     parser.add_argument("--compact",action="store_true")
+    parser.add_argument("--qualify",nargs="?",const="guided",choices=("guided","idle","soak"))
+    parser.add_argument("--report")
+    parser.add_argument("--smoke",action="store_true",help="Offscreen startup check without a camera")
     parser.add_argument("--calibrate",action="store_true",help=argparse.SUPPRESS)
     args=parser.parse_args(argv)
+    if args.smoke:
+        import os
+        os.environ["QT_QPA_PLATFORM"]="offscreen"
     app=QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("JARVIS")
     app.setWindowIcon(icon())
@@ -481,7 +514,13 @@ def main(argv=None):
     splash=QSplashScreen(pix)
     splash.show()
     app.processEvents()
-    win=Window(args.camera)
+    win=Window(args.camera,connect=not args.smoke)
+    if args.qualify:
+        win.stats=Qualification(args.camera,args.qualify,args.report)
+        win.check.setText(win.stats.prompt())
+        win.check.show()
+    if args.smoke:
+        QTimer.singleShot(1100,win.close)
     def ready():
         win.show()
         if args.compact:

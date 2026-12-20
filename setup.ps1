@@ -2,11 +2,13 @@
 param(
     [string]$Python = "",
     [ValidateRange(0, 31)][int]$Camera = 0,
-    [switch]$InstallOnly
+    [switch]$InstallOnly,
+    [switch]$Candidate
 )
 $ErrorActionPreference = "Stop"
 $base = Join-Path $env:LOCALAPPDATA "JARVIS"
 $venv = Join-Path $base "venv"
+if ($Candidate) { $venv = Join-Path $base "candidate\venv" }
 $exe = Join-Path $venv "Scripts\python.exe"
 $cameraFile = Join-Path $base "camera.txt"
 if (!$PSBoundParameters.ContainsKey("Camera") -and (Test-Path -LiteralPath $cameraFile)) {
@@ -26,7 +28,7 @@ if (!(Test-Path -LiteralPath $exe)) {
 if ($LASTEXITCODE) { throw "Package installation failed." }
 & $exe -I -m jarvis_hands setup
 if ($LASTEXITCODE) { throw "Hand detector setup failed." }
-Set-Content -LiteralPath (Join-Path $base 'camera.txt') -Value $Camera -Encoding Ascii
+if (!$Candidate) { Set-Content -LiteralPath $cameraFile -Value $Camera -Encoding Ascii }
 if (!$InstallOnly) {
     & $exe -I -m jarvis_hands demo --camera $Camera
     if ($LASTEXITCODE) { throw "Camera demo failed. Check camera access or try -Camera 1." }

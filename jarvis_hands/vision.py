@@ -3,6 +3,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import tempfile
+import sys
 from urllib.request import urlopen
 
 import cv2
@@ -16,6 +17,11 @@ DIGEST = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
 
 def model_file(download=False):
+    if getattr(sys,"frozen",False):
+        bundled=Path(sys._MEIPASS)/"models"/"hand-v1.task"
+        if bundled.is_file() and sha256(bundled.read_bytes()).hexdigest()==DIGEST:
+            return bundled
+        raise RuntimeError("Bundled hand model failed validation. Reinstall JARVIS.")
     folder = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "JARVIS"
     path = folder / "hand-v1.task"
     if path.is_file() and sha256(path.read_bytes()).hexdigest() == DIGEST:

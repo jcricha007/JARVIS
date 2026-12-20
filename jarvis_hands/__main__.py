@@ -25,6 +25,12 @@ def watch_pipe():
 
 def run(args):
     from .vision import camera, cv2, detect, detector, model_file
+    if args.command=="replay":
+        from .qualification import replay
+        if not args.video or not args.video.is_file() or not args.consent:
+            raise ValueError("Use --video with a local file and --consent for authorized footage.")
+        print(json.dumps(replay(args.video)))
+        return
     if args.command == "setup":
         print(model_file(download=True))
         with detector():
@@ -82,7 +88,9 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Local hand navigation")
-    parser.add_argument("command", choices=("setup", "demo", "stream"), nargs="?", default="demo")
+    parser.add_argument("command", choices=("setup", "demo", "stream","replay"), nargs="?", default="demo")
+    parser.add_argument("--video",type=Path)
+    parser.add_argument("--consent",action="store_true")
     parser.add_argument("--camera", type=int)
     parser.add_argument("--width", type=int, choices=(1280, 1920), default=1280)
     parser.add_argument("--protocol", type=int,choices=(3,4),default=3)

@@ -1,32 +1,22 @@
-# JARVIS Desk 0.9 trial
+# JARVIS Desk 0.1.0-rc1
 
-This opt-in webcam demo explores camera and assembly controls. The standard demo and stream protocol are unchanged. This trial has no connection to your CAD files.
-
-## Run on Windows
-
-Close the original demo. From the trial checkout, use the existing JARVIS environment. For a first installation run setup.ps1 with -InstallOnly first.
-
-```powershell
-& "$env:LOCALAPPDATA\JARVIS\venv\Scripts\python.exe" -m jarvis_hands.desk
-```
-
-The trial reads your saved camera index. Add --camera 1 to override it. Adjust the camera so both hands fit while your elbows rest on the desk. Use small movements. The mirrored preview shows the detected hand sides and poses.
+Use the [Windows instructions](README.md) to launch Desk. Frame both hands comfortably with your elbows supported. Lower both hands briefly after connecting. A small gap between your fingers and the edge of the image helps tracking.
 
 ## Reverse controls
 
-Desk opens directly on the model. Point with just your left index finger. You should see **Paused**. If it pans instead, click **Reverse controls** or press **C** to swap the left and right hand assignments. **H** also works. If your right index pans left when you move right, click **Mirror** or press **M**. This flips horizontal motion, rotation direction, the preview and swipe direction while keeping the hand assignments.
+Desk opens directly on the model. Point with just your left index finger. You should see **Braked**. If it pans instead, click **Reverse controls** or press **C** to swap the left and right hand assignments. **H** also works. If your right index pans left when you move right, click **Mirror** or press **M**. This flips horizontal motion, rotation direction, the preview and swipe direction while keeping the hand assignments.
 
 Both switches show their current state and are saved independently per camera. Existing hand and mirror preferences carry over. Relax your hands after changing a switch. Old launch commands with `--calibrate` still open the model directly.
 
 ## Brake and select
 
-Raise just your left index to stop motion immediately. While **Paused** is visible, reposition your right hand or change from one gesture to another. Lower your left hand to resume from the new position. A short delay covers brief tracking gaps. The next movement starts a separate undo step. The brake preserves the selected part and the camera lock.
+Raise just your left index to stop motion immediately. While **Braked** is visible, reposition your right hand or change from one gesture to another. Lower your left hand to resume from the new position. A short delay covers brief tracking gaps. The next movement starts a separate undo step. The brake preserves the selected part and the camera lock.
 
-To select a part, extend the **left index and middle fingers together**, with the ring and little fingers curled. Sweep both fingertips horizontally about 5% of the preview width in under half a second. Swipe right for the next row and left for the previous row. Watch the two fingertip markers and the progress bar below the assembly list. One stroke advances one row. Return promptly to center and pause briefly, or lower your hand before repeating. Curl your middle finger to brake and cancel an unfinished swipe.
+To select a part, extend the **left index and middle fingers together**, with the ring and little fingers curled. Sweep both fingertips horizontally about 5% of the preview width in under half a second. Swipe right for the next row and left for the previous row. Watch the swipe percentage under Tracking. One stroke advances one row. Return promptly to center and pause briefly, or lower your hand before repeating. Curl your middle finger to brake and cancel an unfinished swipe.
 
 ## Exploded view
 
-Unlock the camera and bring your palms together in front of your chest, fingers up and palms facing each other. Leave a small gap if the camera sees only one hand. Keep your hands at about the same height. When a green line connects the two palm markers and **Spread or close** appears, move your hands apart horizontally to explode the assembly. Bring them back together to compress it.
+Unlock the camera and bring your palms together in front of your chest, fingers up and palms facing each other. Leave a small gap if the camera sees only one hand. Keep your hands at about the same height. When a green line connects the two palm markers and **Explode** appears, move your hands apart horizontally to explode the assembly. Bring them back together to compress it.
 
 Lower both hands to keep the current spacing. You can start with your palms apart to compress later. Each stroke starts at the current exploded percentage, so joining your palms never resets the view. If tracking briefly loses a hand, spacing pauses and resumes from the newly detected distance. The right pinch still controls zoom.
 
@@ -68,9 +58,26 @@ Relax your hands or lower them out of frame to stop. Start a new pose briefly be
 
 Hold a left fist for half a second to toggle the persistent camera lock. The lock freezes view motion and global separation, while still allowing deliberate selection and two-hand edits. For a full stop, relax both hands. After losing the left hand during an edit, relax the right hand before attempting a camera gesture.
 
-The highlighted row is the active target. Full assembly moves every part. Cover assembly includes the plate, hub and fastener set. Moving the fastener set moves its four bolts together. A single bolt moves about its own center. Translation lies in the current screen plane. Changing the view lets you reposition from another angle. Separation and all poses are display-only. The trial does not solve mates, enforce collisions or save changes.
+The highlighted row is the active target. Full assembly moves every part. Cover assembly includes the plate, hub and fastener set. Moving the fastener set moves its four bolts together. A single bolt moves about its own center. Translation lies in the current screen plane. Changing the view lets you reposition from another angle. Separation and all poses are display-only. Desk does not solve mates, enforce collisions or save changes.
 
-Z undoes a continuous manipulation. R restores the initial scene. Space toggles the camera lock. Q quits and releases the camera.
+## Keyboard and workspace
+
+| Control | Effect |
+| --- | --- |
+| D | Disable or enable all gesture controls. The preview and manual buttons remain available. |
+| Space | Toggle camera lock. Deliberate two-hand edits and selection remain available. |
+| P | Toggle precision for small adjustments. |
+| F / G / I | Fit the assembly, focus the selected node or toggle isolation. |
+| Z / Y | Undo or redo one continuous stroke. Ctrl+Z and Ctrl+Y also work. |
+| R | Reset the practice scene and clear its undo history. |
+| C or H / M | Swap hands or reverse horizontal motion independently. |
+| Tab | Switch to a compact always-on-top tracking panel or expand Desk again. |
+| N | Begin the guided check when launched in qualification mode. |
+| Q or Esc | Quit and release the camera. |
+
+Click a row to select it, click a cube face for a standard view or double-click the viewport to fit. **Iso** chooses the isometric camera. **Isolate selection** limits visibility. **Restore assembly** returns the parts to their original poses, compresses them and exits isolation. Undo can reverse this command. Compact mode still controls the practice scene.
+
+Settings saves the camera index, appearance, skeleton, preview, pinch threshold and motion sensitivities locally. Hand labels show the estimated side. Side confidence measures handedness only. If the camera stalls, motion stops and Desk retries. Check USB, Windows camera permissions, shutter and competing apps, then use **Reconnect camera**. Lower both hands before resuming.
 
 ## Desk check
 
