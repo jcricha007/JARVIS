@@ -21,6 +21,7 @@ class Hand:
     side: str = ""
     fingers: str = ""
     index: tuple[float, float] | None = None
+    middle: tuple[float, float] | None = None
 
     @property
     def pointing(self):
@@ -64,7 +65,7 @@ class Hand:
         a, b = points[5], points[17]
         angle = degrees(atan2(b[1]-a[1], b[0]-a[0]))
         fingers = "".join(k if up else "-" for k, up in zip("TIMRP", [thumb, *straight]))
-        return cls(x, y, gap, three, forward, angle, side, fingers, points[8])
+        return cls(x, y, gap, three, forward, angle, side, fingers, points[8], points[12])
 
 
 @dataclass(frozen=True)

@@ -16,13 +16,18 @@ class Action:
 def pose(hand, pinching=False):
     if hand is None:
         return "absent"
+    # An isolated left index always wins, even with the thumb tucked.
+    if hand.side == "Left" and hand.fingers[1:] == "I---":
+        return "point"
     if hand.fist:
         return "grip"
     # Leave at least one of the other fingers out to distinguish a precision
     # pinch from the thumb resting on top of a closed grip.
     if hand.gap < (.48 if pinching else .32) and any(c != "-" for c in hand.fingers[2:]):
         return "pinch"
-    if hand.fingers[1:] == "I---" and hand.gap > .50 and (hand.side == "Left" or hand.fingers[0] == "-"):
+    if hand.side == "Left" and hand.fingers[1:] == "IM--":
+        return "swipe"
+    if hand.fingers == "-I---" and hand.gap > .50:
         return "point"
     if hand.fingers[1:] == "IMRP":
         return "open"
@@ -31,6 +36,12 @@ def pose(hand, pinching=False):
 
 def xy(hand):
     return hand.x, hand.y
+
+
+def swipe_point(hand):
+    if hand.index and hand.middle:
+        return tuple((a+b)/2 for a,b in zip(hand.index,hand.middle))
+    return hand.index or xy(hand)
 
 
 class Swipe:
@@ -43,30 +54,50 @@ class Swipe:
         self.fired = False
         self.progress = 0.
 
+    DISTANCE = .052
+    GAP = .16
+
     def update(self, point, now):
         q = self.samples
-        if q and (now-q[-1][0] > .14 or dist(point,q[-1][1]) > .22):
+        if q and (now-q[-1][0] > self.GAP or dist(point,q[-1][1]) > .20):
             self.clear()
             q = self.samples
         q.append((now, point))
-        while now-q[0][0] > .40:
+        while now-q[0][0] > .48:
             q.popleft()
         if self.fired:
-            # Prevent the return stroke from selecting the previous part.
-            recent = [(t,p) for t,p in q if now-t <= .24]
-            if now-recent[0][0] >= .17 and all(dist(point,p)<.020 for _,p in recent):
+            # Ignore the return stroke. A brief pause anywhere rearms selection.
+            recent = [(t,p) for t,p in q if now-t <= .22]
+            if now-recent[0][0] >= .14 and all(dist(point,p)<.018 for _,p in recent):
                 self.clear()
                 self.samples.append((now,point))
             return 0
-        dx, dy = (b-a for a,b in zip(q[0][1],point))
-        self.progress = max(-1.,min(1.,dx/.055))
-        if len(q)<3 or now-q[0][0]<.045 or abs(dx)<.055 or abs(dx)<1.35*abs(dy):
-            return 0
-        travel = sum(abs(b[1][0]-a[1][0]) for a,b in zip(q,list(q)[1:]))
-        if travel > 1.55*abs(dx):
-            return 0
-        self.fired = True
-        return 1 if dx>0 else -1
+
+        # Evaluate recent starts so an initial vertical lift or a little
+        # backtracking does not mask the horizontal stroke that follows.
+        self.progress = 0.
+        travel = 0.
+        x,y = point
+        prev = x
+        for i,(stamp,(sx,sy)) in enumerate(reversed(q)):
+            travel += abs(prev-sx)
+            prev = sx
+            dx = x-sx
+            if abs(dx) < 1.25*abs(y-sy) or travel > 1.6*abs(dx):
+                continue
+            if abs(dx) > abs(self.progress)*self.DISTANCE:
+                self.progress = max(-1.,min(1.,dx/self.DISTANCE))
+            if i<2 or now-stamp<.045 or abs(dx)<self.DISTANCE:
+                continue
+            # Both ends need support. A single spike must not count on the
+            # way out or act as a false starting point on the way back.
+            sign = 1 if dx>0 else -1
+            if (q[-2][1][0]-sx)*sign < .012 or (x-q[-i][1][0])*sign < .012:
+                continue
+            self.progress = 1 if dx>0 else -1
+            self.fired = True
+            return self.progress
+        return 0
 
 
 class DeskControls:
@@ -74,6 +105,7 @@ class DeskControls:
 
     def __init__(self):
         self.swipe = Swipe()
+        self.brake_until = -1.
         self.locked = False
         self.last = None
         self.release_at = None
@@ -109,15 +141,27 @@ class DeskControls:
         self.last = now
         by_side = {h.side: h for h in hands}
         if (len(hands) != len(by_side) or set(by_side) - {"Left", "Right"} or
-                any(not all(isfinite(v) for v in (h.x, h.y, h.angle, h.gap, *(h.index or ())))
+                any(not all(isfinite(v) for v in (h.x, h.y, h.angle, h.gap, *(h.index or ()),
+                                                   *(h.middle or ())))
                     for h in hands)):
             self._clear()
+            self.swipe.clear()
             self.labels = ("?", "?")
             self.release_at = None
             return Action("unclear")
         left, right = by_side.get("Left"), by_side.get("Right")
         l, r = self.labels = tuple(pose(h, old == "pinch")
                                    for h, old in zip((left, right), self.labels))
+        if l == "point":
+            # Brake immediately. Keep the view lock unchanged, end the current
+            # undo stroke and forget all anchors while the other hand moves.
+            self._clear()
+            self.swipe.clear()
+            self.two_handed = False
+            self.brake_until = now + .16
+            return Action("brake")
+        if now < self.brake_until and l != "swipe":
+            return Action("brake")
         if l == "grip":
             self.swipe.clear()
             return self._hold(now)
@@ -130,6 +174,14 @@ class DeskControls:
             if r not in ("absent", "open", "rest") or self.latched:
                 return Action("release")
             self.wait_for_rest = False
+        if l == "swipe":
+            self._clear()
+            step = self.swipe.update(swipe_point(left), now)
+            return Action("chosen" if self.swipe.fired else "choose", step=step)
+        if self.swipe.samples:
+            if now-self.swipe.samples[-1][0] <= Swipe.GAP:
+                return Action("rest")
+            self.swipe.clear()
         # An edit cannot turn into camera motion if the support hand drops.
         if r in ("rest", "open", "absent"):
             self.two_handed = False
@@ -145,14 +197,6 @@ class DeskControls:
             if r in ("pinch", "open") or right.fingers == "TI---" or self.mode == "zoom":
                 r = "pinch"
                 self.labels = l, r
-        if l == "point":
-            self._clear()
-            step = self.swipe.update(left.index or xy(left), now)
-            return Action("chosen" if self.swipe.fired else "choose", step=step)
-        if self.swipe.samples:
-            if now-self.swipe.samples[-1][0] <= .11:
-                return Action("rest")
-            self.swipe.clear()
         if l == r == "pinch":
             mode, target = "separate", (dist(xy(left), xy(right)),)
         elif l == "open" and r in ("point", "grip"):
