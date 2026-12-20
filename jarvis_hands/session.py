@@ -93,4 +93,5 @@ class Session:
         k = self.gain*self.gains.get(a.name,1.)*(.32 if self.precision else 1.)
         if a.name in ("pan","move","turn","orbit","rotate"):
             k /= sqrt(max(.65,min(3.5,scale)))
-        return replace(a,x=a.x*k,y=a.y*k,twist=a.twist*k)
+        return replace(a,x=max(-1.,min(1.,a.x*k)),y=max(-1.,min(1.,a.y*k)),
+                       twist=max(-180.,min(180.,a.twist*k)))
