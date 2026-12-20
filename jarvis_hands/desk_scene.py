@@ -64,7 +64,10 @@ class Scene:
         self.camera = rotation(-.44, .72, 0.)
         self.pan = np.zeros(2)
         self.scale = 1.
+        self.isolated = False
+        self.original = [node.local.copy() for node in self.nodes]
         self.history = []
+        self.future = []
         self.active = None
 
     @property
@@ -73,14 +76,68 @@ class Scene:
 
     def snapshot(self):
         return (self.camera.copy(), self.pan.copy(), self.scale, self.spread,
-                [n.local.copy() for n in self.nodes])
+                [n.local.copy() for n in self.nodes], self.isolated, self.selected)
 
-    def undo(self):
+    def _remember(self, mode=None):
+        self.history = self.history[-39:] + [self.snapshot()]
+        self.future.clear()
+        self.active = mode
+
+    def _restore(self, source, destination):
         self.active = None
-        if self.history:
-            self.camera, self.pan, self.scale, self.spread, poses = self.history.pop()
+        if source:
+            destination.append(self.snapshot())
+            (self.camera,self.pan,self.scale,self.spread,poses,
+             self.isolated,self.selected) = source.pop()
             for node, pose in zip(self.nodes, poses):
                 node.local = pose
+
+    def undo(self):
+        self._restore(self.history,self.future)
+
+    def redo(self):
+        self._restore(self.future,self.history)
+
+    def _frame(self, target):
+        blocks=[]
+        for node in self.nodes:
+            if node.vertices is not None and node.belongs(target):
+                t=node.world(self.spread)
+                blocks.append((node.vertices.reshape(-1,3) @ t[:3,:3].T+t[:3,3]) @ self.camera.T)
+        xy=np.concatenate(blocks)[:,:2]
+        lo,hi=xy.min(axis=0),xy.max(axis=0)
+        self.scale=float(np.clip(510/(205*max(1e-6,max(hi-lo))),.05,12.))
+        self.pan=-(lo+hi)*(.5*205*self.scale)
+
+    def command(self, name):
+        if name in ("undo","redo"):
+            return getattr(self,name)()
+        views={"front":(0,0,0),"top":(0,math.pi/2,0),"side":(-math.pi/2,0,0),
+               "iso":(-.44,.72,0)}
+        if name not in {"focus","fit","isolate","restore","reset",*views}:
+            raise ValueError("Unknown scene command")
+        self._remember()
+        if name=="reset":
+            self.__init__()
+            return
+        if name=="restore":
+            for node,pose in zip(self.nodes,self.original):
+                node.local=pose.copy()
+            self.isolated=False
+            self.spread=0.
+        if name=="fit":
+            self.isolated=False
+        if name=="isolate":
+            self.isolated=not self.isolated
+        if name in views:
+            self.camera=rotation(*views[name])
+        self._frame(self.target if self.isolated or name=="focus" else self.nodes[0])
+
+    def select(self, index):
+        self.active = None
+        self.selected = index % len(self.nodes)
+        if self.isolated:
+            self._frame(self.target)
 
     def _start_rotation(self):
         # Measure the displayed assembly in root coordinates. Include the
@@ -111,7 +168,7 @@ class Scene:
         if name=="gap":
             return
         if action.step:
-            self.selected = (self.selected+action.step) % len(self.nodes)
+            self.select(self.selected+action.step)
         if name != self.active:
             self.active = None
         if name not in ("orbit","pan","zoom","turn","move","separate","rotate"):
@@ -119,8 +176,7 @@ class Scene:
         if not (action.x or action.y or action.twist):
             return
         if self.active is None:
-            self.history = self.history[-39:] + [self.snapshot()]
-            self.active = name
+            self._remember(name)
             if name == "rotate":
                 self._start_rotation()
         if name == "rotate":
@@ -129,9 +185,11 @@ class Scene:
         xy = np.array([action.x, action.y])
         r = rotation(action.x*4.6, -action.y*4.6, math.radians(action.twist))
         if name == "zoom":
-            self.scale = float(np.clip(self.scale*math.exp(4*action.y), .3, 3.5))
+            old=self.scale
+            self.scale = float(np.clip(self.scale*math.exp(4*action.y), .05, 12.))
+            self.pan *= self.scale/old
         elif name == "pan":
-            self.pan = np.clip(self.pan+850*xy, -275., 275.)
+            self.pan = np.clip(self.pan+850*xy, -1.e5, 1.e5)
         elif name == "orbit":
             self.camera = r @ self.camera
         elif name == "separate":
@@ -147,7 +205,7 @@ class Scene:
     def faces(self):
         blocks, colors = [], []
         for node in self.nodes:
-            if node.vertices is None:
+            if node.vertices is None or (self.isolated and not node.belongs(self.target)):
                 continue
             pose = node.world(self.spread)
             world = node.vertices @ pose[:3,:3].T + pose[:3,3]
