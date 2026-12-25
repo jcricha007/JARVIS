@@ -9,10 +9,11 @@ import time
 from pathlib import Path
 from .session import Session
 from .worker import legacy
+from .host import FEATURES, packet, validate
 
 
 def emit(**fields):
-    print(json.dumps(dict(v=3, **fields), allow_nan=False), flush=True)
+    print(json.dumps({"v":3, **fields}, allow_nan=False), flush=True)
 
 
 def watch_pipe():
@@ -32,8 +33,33 @@ def run(args):
     if args.command == "demo":
         from .desk import main as desktop
         return desktop(["--camera",str(args.camera)])
-    from .desk_camera import Mirror
-    control = Session(Mirror.load(args.base/f"desk-direction-{args.camera}.json"),args.gain,args.pinch)
+    from .settings import Profile
+    profile=Profile.load(args.camera)
+    control = Session(profile.direction,args.gain,args.pinch or profile.pinch)
+    control.gains=profile.gains
+    if args.protocol==4:
+        from .capture import CameraFeed
+        from queue import Empty
+        feed=CameraFeed(args.camera,args.width,retry=False)
+        control.reset()
+        try:
+            seq=0
+            while True:
+                try:
+                    sample=feed.samples.get(timeout=20 if seq==0 else 3)
+                except Empty:
+                    raise RuntimeError("Camera timeout") from None
+                if isinstance(sample,Exception):
+                    raise sample
+                _,hands,now,_=sample
+                action=control.update(hands,now,time.monotonic())
+                data=packet(action,now,seq,control.controls.locked,args.features)
+                validate(data,args.features)
+                emit(**data)
+                seq+=1
+        finally:
+            feed.close()
+        return
     with detector() as engine:
         cap = camera(args.camera,args.width,mjpg=True)
         try:
@@ -59,7 +85,9 @@ def main():
     parser.add_argument("command", choices=("setup", "demo", "stream"), nargs="?", default="demo")
     parser.add_argument("--camera", type=int)
     parser.add_argument("--width", type=int, choices=(1280, 1920), default=1280)
-    parser.add_argument("--pinch", type=float, default=.32)
+    parser.add_argument("--protocol", type=int,choices=(3,4),default=3)
+    parser.add_argument("--features", default=",".join(sorted(FEATURES)))
+    parser.add_argument("--pinch", type=float)
     parser.add_argument("--gain", type=float, default=1.)
     parser.add_argument("--parent-pipe", action="store_true", help="Exit when stdin closes")
     args = parser.parse_args()
@@ -69,7 +97,10 @@ def main():
             args.camera = int((args.base/"camera.txt").read_text().strip())
         except (OSError,ValueError):
             args.camera = 0
-    if not 0<=args.camera<=31 or not .2<=args.gain<=3 or not .15<=args.pinch<=.6:
+    args.features=frozenset(args.features.split(","))
+    if not args.features<=FEATURES:
+        parser.error("Unsupported capabilities")
+    if not 0<=args.camera<=31 or not .2<=args.gain<=3 or (args.pinch is not None and not .15<=args.pinch<=.6):
         parser.error("Invalid camera, gain or pinch")
     if args.command == "stream" and args.parent_pipe:
         threading.Thread(target=watch_pipe, daemon=True).start()
@@ -79,7 +110,10 @@ def main():
         return 0
     except Exception as exc:
         if args.command == "stream":
-            emit(error=str(exc)[:300])
+            if args.protocol==4:
+                emit(v=4,kind="error",error=str(exc)[:300])
+            else:
+                emit(error=str(exc)[:300])
         print(f"JARVIS: {exc}", file=sys.stderr)
         return 1
     return 0
