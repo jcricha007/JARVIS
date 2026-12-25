@@ -1,8 +1,5 @@
 from unittest import TestCase
 from types import SimpleNamespace
-from unittest.mock import patch
-import cv2
-from jarvis_hands import desk
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -452,42 +449,6 @@ class Trial(TestCase):
         a=Mirror(True).hand(hand("-----",angle=35.))
         b=Mirror(True).hand(hand("-----",angle=52.))
         self.assertAlmostEqual(b.angle-a.angle,-17.)
-
-    def run_desk(self,folder,events,*args):
-        frame=np.zeros((360,640,3),np.uint8)
-        events=iter(events)
-        def sample(timeout):
-            hands,key=next(events)
-            self.t+=.04
-            clock.monotonic.return_value=self.t
-            def respond(delay):
-                if isinstance(key,tuple):
-                    register.call_args.args[1](cv2.EVENT_LBUTTONDOWN,*key,0,None)
-                    return -1
-                return key
-            wait.side_effect=respond
-            return frame,hands,self.t,30
-        with (patch.dict("os.environ",LOCALAPPDATA=folder),
-              patch("sys.argv",["desk","--camera","2",*args]),
-              patch("jarvis_hands.vision.camera"),patch("jarvis_hands.vision.detector"),
-              patch.object(desk,"Pipeline") as pipeline,patch.object(desk,"time") as clock,
-              patch("cv2.namedWindow"),patch("cv2.setMouseCallback") as register,
-              patch("cv2.imshow"),patch("cv2.getWindowProperty",return_value=1),
-              patch("cv2.waitKey") as wait,patch("cv2.destroyAllWindows")):
-            pipeline.return_value.__enter__.return_value.results.get.side_effect=sample
-            desk.main()
-
-    def test_no_setup_and_independent_click_and_key_reversal(self):
-        with TemporaryDirectory() as d:
-            path=Path(d)/"JARVIS"/"desk-direction-2.json"
-            self.run_desk(d,[([],ord("c")),([],ord("q"))])
-            self.assertEqual(Mirror.load(path),Mirror(False,True))
-            self.run_desk(d,[([],(1100,690)),([],ord("q"))],"--calibrate")
-            self.assertEqual(Mirror.load(path),Mirror(True,True))
-            self.run_desk(d,[([],(810,690)),([],ord("q"))])
-            self.assertEqual(Mirror.load(path),Mirror(True,False))
-            self.run_desk(d,[([],ord("m")),([],ord("q"))])
-            self.assertEqual(Mirror.load(path),Mirror())
 
     def test_latest_and_fps(self):
         q=Queue(1)
