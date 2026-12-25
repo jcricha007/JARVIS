@@ -13,7 +13,7 @@ class Action:
     step: int = 0
 
 
-def pose(hand, pinching=False):
+def pose(hand, pinching=False, pinch=.32):
     if hand is None:
         return "absent"
     # An isolated left index always wins, even with the thumb tucked.
@@ -23,7 +23,7 @@ def pose(hand, pinching=False):
         return "grip"
     # Leave at least one of the other fingers out to distinguish a precision
     # pinch from the thumb resting on top of a closed grip.
-    if hand.gap < (.48 if pinching else .32) and any(c != "-" for c in hand.fingers[2:]):
+    if hand.gap < (pinch*1.5 if pinching else pinch) and any(c != "-" for c in hand.fingers[2:]):
         return "pinch"
     if hand.prayer:
         return "prayer"
@@ -59,7 +59,8 @@ class Swipe:
     DISTANCE = .052
     GAP = .16
 
-    def update(self, point, now):
+    def update(self, point, now, size=0.):
+        distance = max(.040,min(.065,.54*size)) if size else self.DISTANCE
         q = self.samples
         if q and (now-q[-1][0] > self.GAP or dist(point,q[-1][1]) > .20):
             self.clear()
@@ -87,9 +88,9 @@ class Swipe:
             dx = x-sx
             if abs(dx) < 1.25*abs(y-sy) or travel > 1.6*abs(dx):
                 continue
-            if abs(dx) > abs(self.progress)*self.DISTANCE:
-                self.progress = max(-1.,min(1.,dx/self.DISTANCE))
-            if i<2 or now-stamp<.045 or abs(dx)<self.DISTANCE:
+            if abs(dx) > abs(self.progress)*distance:
+                self.progress = max(-1.,min(1.,dx/distance))
+            if i<2 or now-stamp<.045 or abs(dx)<distance:
                 continue
             # Both ends need support. A single spike must not count on the
             # way out or act as a false starting point on the way back.
@@ -110,6 +111,7 @@ class AssemblyGrip:
 
     def reset(self):
         self.filtered = None
+        self.depth_samples = deque(maxlen=3)
 
     def update(self, hands, now, dt):
         self.last_seen = now
@@ -120,6 +122,9 @@ class AssemblyGrip:
         # Relative size estimates push/pull. Equal changes in apparent
         # size cancel, and the initial ratio accounts for unequal hands.
         ratio = log(b.palm_size/a.palm_size) if min(a.palm_size,b.palm_size)>0 else 0.
+        self.depth_samples.append(ratio)
+        if len(self.depth_samples)==3:
+            ratio = sorted(self.depth_samples)[1]
         target = ((a.x+b.x)/2, (a.y+b.y)/2, degrees(atan2(b.y-a.y,b.x-a.x)), ratio)
         if (self.filtered is None or dt > .16 or
                 dist(target[:2],self.filtered[:2]) > .16 or
@@ -146,10 +151,13 @@ class AssemblyGrip:
 class DeskControls:
     """Only emit relative changes. Shadow a new pose briefly before moving."""
 
-    def __init__(self):
+    def __init__(self, pinch=.32):
+        self.pinch = pinch
         self.swipe = Swipe()
         self.grip = None
         self.brake_until = -1.
+        self.brake_point = None
+        self.quiet_since = None
         self.last_pair = -1.
         self.locked = False
         self.last = None
@@ -204,7 +212,7 @@ class DeskControls:
             self.release_at = None
             return Action("unclear")
         left, right = by_side.get("Left"), by_side.get("Right")
-        l, r = self.labels = tuple(pose(h, old == "pinch")
+        l, r = self.labels = tuple(pose(h, old == "pinch", self.pinch)
                                    for h, old in zip((left, right), self.labels))
         if l == "point":
             # Brake immediately. Keep the view lock unchanged, end the current
@@ -214,9 +222,23 @@ class DeskControls:
             self.two_handed = False
             self.grip = None
             self.brake_until = now + .16
+            self.brake_point = xy(right) if right else None
+            self.quiet_since = None
             return Action("brake")
-        if now < self.brake_until and l != "swipe":
-            return Action("brake")
+        if self.brake_until >= 0:
+            # A missing brake hand and an intentional release look alike.
+            # Wait for the moving hand to settle before arming a new stroke.
+            if l=="absent" and right:
+                if self.brake_point is None or dist(self.brake_point,xy(right)) > .012:
+                    self.brake_point = xy(right)
+                    self.quiet_since = now
+                if self.quiet_since is None:
+                    self.quiet_since = now
+                if now-self.quiet_since < .12:
+                    return Action("brake")
+            if now < self.brake_until and l != "swipe":
+                return Action("brake")
+            self.brake_until = -1.
         # A pair of fists takes precedence over the single left-fist lock.
         # When a fist is lost, never fall through to orbit, lock or part edit.
         if l == r == "grip" and not self.wait_for_rest:
@@ -247,7 +269,7 @@ class DeskControls:
             self.wait_for_rest = False
         if l == "swipe":
             self._clear()
-            step = self.swipe.update(swipe_point(left), now)
+            step = self.swipe.update(swipe_point(left), now, left.palm_size)
             return Action("chosen" if self.swipe.fired else "choose", step=step)
         if self.swipe.samples:
             if now-self.swipe.samples[-1][0] <= Swipe.GAP:
@@ -312,7 +334,10 @@ class DeskControls:
         if (mode != "zoom" and hypot(*diff[:2]) > jump_limit) or (len(diff)==3 and abs(diff[2]) > 55):
             self.anchor = self.filtered = target
             return Action(mode)
-        alpha = 1-exp(-dt/.045)
+        # Suppress stationary jitter while preserving fast deliberate motion.
+        speed = hypot(*diff[:2])/max(dt,.001)
+        tau = .070 - .042*min(1.,speed/.9)
+        alpha = 1-exp(-dt/tau)
         self.filtered = tuple(a+b*alpha for a, b in zip(self.filtered, diff))
         d = [u-v for u, v in zip(self.filtered, self.anchor)]
         threshold = {"zoom":.045, "separate":.008}.get(mode, .004)

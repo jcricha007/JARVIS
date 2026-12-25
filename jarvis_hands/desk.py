@@ -10,6 +10,7 @@ import numpy as np
 from queue import Empty
 
 from .desk_controls import DeskControls
+from .session import Session
 from .desk_camera import Pipeline, Rate, Mirror
 from .desk_scene import Scene
 
@@ -99,7 +100,7 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
               "locked":"Camera locked", "choose":"Swipe to select", "chosen":"Selected",
               "move":"Move", "turn":"Turn", "pan":"Pan view", "orbit":"Rotate view",
               "zoom":"Zoom", "brake":"Paused", "palms":"Align upright palms",
-              "unclear":"Show both palms"}
+              "gap":"Reacquiring", "lost":"Tracking lost", "disabled":"Disabled", "unclear":"Show both palms"}
     if name=="separate":
         labels[name] = "Spread or close" if controls.anchor is not None else "Show both palms"
     if rotating:
@@ -125,12 +126,12 @@ def frame_image(scene, controls, action, frame, hands, fps, camera_fps=0., cache
     return img
 
 
-def main():
+def main(argv=None):
     path = Path(os.environ.get("LOCALAPPDATA") or Path.home()/".cache")/"JARVIS"/"camera.txt"
     parser = argparse.ArgumentParser()
     parser.add_argument("--camera",type=int,default=int(path.read_text().strip()) if path.exists() else 0)
     parser.add_argument("--calibrate",action="store_true",help=argparse.SUPPRESS)  # Old launch commands
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     from .vision import camera, detector, detect
     settings = path.parent / f"desk-direction-{args.camera}.json"
     mirror = Mirror.load(settings) or Mirror()
@@ -142,6 +143,7 @@ def main():
             clicked = next((ord(k) for start,end,_,k in TOGGLES if start<=x<end),None)
 
     controls, scene, cache = DeskControls(), Scene(), {}
+    session = Session(mirror)
     name = "JARVIS Desk"
     rate = Rate()
     with detector() as engine:
@@ -164,9 +166,10 @@ def main():
                         frame,raw,now,cam_rate = sample
                         last_result = time.monotonic()
                         fps = rate.tick(last_result)
-                        fresh = last_result-now < .20
-                        hands = [mirror.hand(h) for h in raw]
-                        action = controls.update(hands if fresh else [], now)
+                        session.controls = controls
+                        session.mirror = mirror
+                        action = session.update(raw,now,last_result,scene.scale)
+                        controls,hands = session.controls,session.hands
                         if mirror.reflect:
                             frame = cv2.flip(frame,1)
                         if action.x or action.y or action.twist or action.step:

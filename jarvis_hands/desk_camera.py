@@ -24,7 +24,8 @@ class Mirror:
         def flip(tip):
             return (1-tip[0],tip[1]) if tip else None
         return replace(h, x=1-h.x, angle=(-h.angle) % 360 - 180, side=side,
-                       index=flip(h.index), middle=flip(h.middle))
+                       index=flip(h.index), middle=flip(h.middle),
+                       landmarks=tuple(flip(pt) for pt in h.landmarks))
 
     def save(self, path):
         path = Path(path)

@@ -60,7 +60,8 @@ def detect(engine, frame, timestamp_ms):
                                               data=rgb), timestamp_ms)
     height, width = frame.shape[:2]
     try:
-        hands = [Hand.measure(points, width/height, world, hand_side(labels))
+        hands = [Hand.measure(points, width/height, world, hand_side(labels),
+                              labels[0].score if labels else 0.)
                  for points, world, labels in zip(result.hand_landmarks,
                                                   result.hand_world_landmarks, result.handedness)]
     except ValueError:
