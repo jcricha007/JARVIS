@@ -21,6 +21,9 @@ class Hand:
     side: str = ""
     fingers: str = ""
     index: tuple[float, float] | None = None
+    middle: tuple[float, float] | None = None
+    prayer: bool = False
+    palm_size: float = 0.  # projected palm span in image widths
 
     @property
     def pointing(self):
@@ -64,7 +67,18 @@ class Hand:
         a, b = points[5], points[17]
         angle = degrees(atan2(b[1]-a[1], b[0]-a[0]))
         fingers = "".join(k if up else "-" for k, up in zip("TIMRP", [thumb, *straight]))
-        return cls(x, y, gap, three, forward, angle, side, fingers, points[8])
+        # In a prayer pose the index knuckle is farther from the camera
+        # than the little knuckle. The visible palm also narrows in profile.
+        # Use ratios so the pose survives changes of distance and mirroring.
+        rise = points[0][1] - points[12][1]
+        reach = dist(points[0], points[12])
+        depth_ratio = axis[2] / max(1e-8, hypot(*axis))
+        narrow = dist(a, b) < .55 * dist(points[0], points[9])
+        prayer = (straight[0] and straight[1] and sum(straight) >= 3
+                  and rise > .78 * reach and reach > 1.25 * size
+                  and (depth_ratio > .50 or (narrow and depth_ratio > -.20)))
+        return cls(x, y, gap, three, forward, angle, side, fingers,
+                   points[8], points[12], prayer, size)
 
 
 @dataclass(frozen=True)
