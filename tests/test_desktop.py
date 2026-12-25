@@ -92,7 +92,7 @@ class Desktop(TestCase):
         self.assertFalse(w.retry.isVisible())
 
     def test_camera_retry_on_failure(self):
-        with patch("jarvis_hands.vision.detector"),patch("jarvis_hands.vision.camera",side_effect=RuntimeError("busy")) as camera:
+        with patch("jarvis_hands.capture.logger"),patch("jarvis_hands.vision.detector"),patch("jarvis_hands.vision.camera",side_effect=RuntimeError("busy")) as camera:
             feed=CameraFeed(0)
             try:
                 for _ in range(2):
